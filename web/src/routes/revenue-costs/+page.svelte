@@ -174,7 +174,7 @@
 				<div class="recon-row"><span><Database size={16} />Source-account UCH ledger retained</span><strong>{formatNaira(summary.sourceAccountChargeNgn)}</strong><em class="missing">Not used as revenue or supplier cost</em></div>
 				{#if summary.unclassifiedUsageChargeTransactions > 0}<div class="recon-row"><span><ShieldAlert size={16} />Unclassified UCH entries excluded</span><strong>{formatNaira(summary.unclassifiedUsageChargeNgn)}</strong><em class="missing">Needs account mapping</em></div>{/if}
 				<div class="recon-row"><span><WalletCards size={16} />Customer credit purchases / collections</span><strong>{summary.collectionsAvailable ? formatNaira(summary.recordedPaymentNgn) : 'Not available'}</strong><em class:missing={!summary.collectionsAvailable}>{summary.collectionsAvailable ? 'Recorded separately' : 'Payment module pending'}</em></div>
-				<div class="recon-row"><span><Landmark size={16} />Actual AEDC, generator and solar costs</span><strong>Not configured</strong><em class="missing">Invoices/cost inputs required</em></div>
+				<div class="recon-row"><span><Landmark size={16} />Latest AEDC supplier invoice</span><strong>{data.latestAedcBill ? formatNaira(data.latestAedcBill.totalAmountDueNgn) : 'Not recorded'}</strong><em class:missing={!data.latestAedcBill}>{data.latestAedcBill ? `${formatNumber(data.latestAedcBill.billedUnitsKwh)} kWh · ${data.latestAedcBill.billingCycle} · not yet reconciled to MSM` : 'Record the physical bill in AEDC bills'}</em></div>
 				<div class="recon-row"><span><CircleDollarSign size={16} />Estimated operating profit</span><strong>Not available</strong><em class="missing">Requires actual source costs</em></div>
 		</section>
 	{/if}

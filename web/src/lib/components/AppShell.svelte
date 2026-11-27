@@ -15,6 +15,8 @@
 		PanelLeftClose,
 		PanelLeftOpen,
 		RadioTower,
+		Radar,
+		ReceiptText,
 		Sun,
 		SunMedium,
 		Users,
@@ -23,7 +25,7 @@
 	import { navigating } from '$app/state';
 	import { onMount, type Snippet } from 'svelte';
 
-	type NavKey = 'executive' | 'dashboard' | 'energy' | 'revenue' | 'floors' | 'meters' | 'customers' | 'exceptions' | 'alerts' | 'reports';
+	type NavKey = 'executive' | 'dashboard' | 'intelligence' | 'energy' | 'revenue' | 'aedc' | 'floors' | 'meters' | 'customers' | 'exceptions' | 'alerts' | 'reports';
 	let { active, children }: { active: NavKey; children: Snippet } = $props();
 	let collapsed = $state(false);
 	let mobileNavOpen = $state(false);
@@ -52,8 +54,10 @@
 	const links = [
 		{ key: 'executive' as const, href: '/executive', label: 'Executive overview', icon: Landmark },
 		{ key: 'dashboard' as const, href: '/', label: 'Operations command centre', icon: LayoutDashboard },
+		{ key: 'intelligence' as const, href: '/provider-intelligence', label: 'Provider intelligence', icon: Radar },
 		{ key: 'energy' as const, href: '/energy-mix', label: 'Energy mix', icon: SunMedium },
 		{ key: 'revenue' as const, href: '/revenue-costs', label: 'Revenue & cost', icon: CircleDollarSign },
+		{ key: 'aedc' as const, href: '/aedc-bills', label: 'AEDC bills', icon: ReceiptText },
 		{ key: 'floors' as const, href: '/floors', label: 'Floor operations', icon: Building2 },
 		{ key: 'meters' as const, href: '/meters', label: 'Meter operations', icon: Gauge },
 		{ key: 'customers' as const, href: '/customers', label: 'Customer accounts', icon: Users },

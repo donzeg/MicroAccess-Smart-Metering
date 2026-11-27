@@ -1,6 +1,11 @@
 # Phase 1 Read-Only Integration Scope
 
-## Implementation checkpoint — 26 October 2026
+## Implementation checkpoint — 27 November 2026
+
+The package definitions and acceptance catalogue below remain the Phase 1
+design baseline. Current delivery status is maintained in the
+[Implementation Register](IMPLEMENTATION_REGISTER.md); this checkpoint replaces
+the original 26 October foundation-only snapshot.
 
 | Capability | Status | Evidence |
 |---|---|---|
@@ -8,9 +13,9 @@
 | Fail-closed runtime configuration | Implemented and automated-test verified | Phase 1 requires PostgreSQL outside tests; production rejects placeholders and prototype mode |
 | Phase 1 PostgreSQL schema foundation | Implemented and isolated-database verified | Production-style Phase 1 startup applies only migration `0002_phase1_read_only_foundation`, defining integration, mapping, estate, exception, audit and outbox records |
 | SteamaCo read-only transport | Implemented with contract fixtures | Public request interface permits only GET, HEAD and OPTIONS; token refresh and sanitized errors are tested |
-| Provider synchronization jobs and repositories | Not started | R3-R7 implementation remains |
-| Staff identity provider and scoped roles | Not started | Current static management login is transitional and not Phase 1 acceptance evidence |
-| Operations screens and controlled export | Not started | R8 remains |
+| Provider synchronization jobs and repositories | Partially implemented | Meter readings and provider transactions are archived; the new intelligence service probes the documented tenant resources read-only; complete durable mirroring remains pending |
+| Staff identity provider and scoped roles | Transitional implementation | JWT management/customer roles and route gates exist; a full staff identity provider and approved site scopes remain pending |
+| Operations screens and controlled export | Implemented with live validation pending | Operations, meters, customers, energy, revenue, floors, exceptions, alerts, reports, AEDC bills and provider intelligence are present |
 | Live pilot acceptance | Not started | Requires controlled meter cleanup and named owners |
 
 This checkpoint is an engineering foundation, not completion of Phase 1.

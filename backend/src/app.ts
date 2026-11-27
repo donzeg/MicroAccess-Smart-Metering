@@ -17,7 +17,10 @@ import { PgPurchaseAuditLogRepository } from './repositories/pgPurchaseAuditLogR
 import { createPgPool, runPgMigrations } from './repositories/pgPool.js';
 import { PgPurchaseRepository } from './repositories/pgPurchaseRepository.js';
 import { InMemoryTariffRepository } from './repositories/inMemoryTariffRepository.js';
+import { InMemoryAedcBillRepository } from './repositories/inMemoryAedcBillRepository.js';
+import { PgAedcBillRepository } from './repositories/pgAedcBillRepository.js';
 import { PgTariffRepository } from './repositories/pgTariffRepository.js';
+import { registerAedcBillRoutes } from './routes/aedcBills.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerExportRoutes } from './routes/exports.js';
 import { registerHealthRoutes } from './routes/health.js';
@@ -26,11 +29,14 @@ import { registerMappingRoutes } from './routes/mappings.js';
 import { registerMeterReadingRoutes } from './routes/meterReadings.js';
 import { registerPurchaseRoutes } from './routes/purchases.js';
 import { registerSteamaOperationsRoutes } from './routes/steamaOperations.js';
+import { registerSteamaIntelligenceRoutes } from './routes/steamaIntelligence.js';
 import { CallbackSecurityService } from './services/callbackSecurityService.js';
+import { AedcBillService } from './services/aedcBillService.js';
 import { MeterReadingService } from './services/meterReadingService.js';
 import { ProviderClient, SteamaProviderClient } from './services/providerClient.js';
 import { PurchaseService } from './services/purchaseService.js';
 import { SteamaOperationsService } from './services/steamaOperationsService.js';
+import { SteamaIntelligenceService } from './services/steamaIntelligenceService.js';
 import { SteamaReadOnlyClient } from './services/steamaReadOnlyClient.js';
 import { PendingCreditRetryWorker } from './workers/pendingCreditRetryWorker.js';
 import { SteamaReadingSyncWorker } from './workers/steamaReadingSyncWorker.js';
@@ -42,6 +48,8 @@ declare module 'fastify' {
     customerMeterRepository: CustomerMeterRepository;
     callbackSecurityService: CallbackSecurityService;
     steamaOperationsService: SteamaOperationsService | null;
+    steamaIntelligenceService: SteamaIntelligenceService | null;
+    aedcBillService: AedcBillService;
   }
 }
 
@@ -69,17 +77,22 @@ export const buildApp = (): FastifyInstance => {
     ? new PgMeterArchiveRepository(pool)
     : null;
   const tariffRepository = pool ? new PgTariffRepository(pool) : new InMemoryTariffRepository();
+  const aedcBillRepository = pool ? new PgAedcBillRepository(pool) : new InMemoryAedcBillRepository();
 
-  const steamaOperationsService = readOnlyIntegrationEnabled
+  const steamaReadOnlyClient = readOnlyIntegrationEnabled
+    ? new SteamaReadOnlyClient({
+        baseUrl: env.steamaBaseUrl,
+        tokenPath: env.steamaTokenPath,
+        username: env.steamaUsername,
+        password: env.steamaPassword,
+        timeoutMs: env.steamaTimeoutMs,
+        requestsPerSecond: env.providerRateLimitRps
+      })
+    : null;
+
+  const steamaOperationsService = steamaReadOnlyClient
     ? new SteamaOperationsService(
-        new SteamaReadOnlyClient({
-          baseUrl: env.steamaBaseUrl,
-          tokenPath: env.steamaTokenPath,
-          username: env.steamaUsername,
-          password: env.steamaPassword,
-          timeoutMs: env.steamaTimeoutMs,
-          requestsPerSecond: env.providerRateLimitRps
-        }),
+        steamaReadOnlyClient,
         60_000,
         {
           retailTariffNgnPerKwh: env.retailTariffNgnPerKwh,
@@ -100,6 +113,13 @@ export const buildApp = (): FastifyInstance => {
     : null;
 
   app.decorate('steamaOperationsService', steamaOperationsService);
+  app.decorate(
+    'steamaIntelligenceService',
+    steamaReadOnlyClient && steamaOperationsService
+      ? new SteamaIntelligenceService(steamaReadOnlyClient, steamaOperationsService)
+      : null
+  );
+  app.decorate('aedcBillService', new AedcBillService(aedcBillRepository));
 
   app.log.info(
     {
@@ -204,8 +224,10 @@ export const buildApp = (): FastifyInstance => {
   app.register(rateLimitPlugin);
   app.register(registerHealthRoutes);
   app.register(registerAuthRoutes);
+  app.register(registerAedcBillRoutes);
   if (env.operationMode === 'phase1_read_only') {
     app.register(registerSteamaOperationsRoutes);
+    app.register(registerSteamaIntelligenceRoutes);
   }
   if (legacyPrototypeEnabled) {
     app.register(registerMappingRoutes);

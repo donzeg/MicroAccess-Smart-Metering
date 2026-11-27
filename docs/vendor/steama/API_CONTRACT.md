@@ -6,6 +6,8 @@
 |---|---|
 | Evidence status | Live verified through authenticated, read-only requests |
 | Review date | 26 October 2026 |
+| Supplemental catalogue/API review | 25 November 2026 |
+| MSM read-side implementation review | 27 November 2026 |
 | API base URL | `https://api.steama.co` |
 | Observed release branch | `release/v4.40.0` |
 | Observed Git revision | `b1a731a52` |
@@ -15,6 +17,20 @@
 This document records observable API structure and behavior. It does not
 replace SteamaCo's commercial agreement, service-level commitments or
 undocumented business rules.
+
+The complete authenticated documentation navigation is recorded in
+[Documentation Catalogue](DOCUMENTATION_CATALOGUE.md). The current
+MicroAccess API-root exposure is recorded in
+[Tenant API Inventory](TENANT_API_INVENTORY.md). Payment-specific evidence is
+reconciled in
+[Payment and Credit Integration Contract](PAYMENT_AND_CREDIT_CONTRACT.md).
+The page-level operations, fields, query parameters and headings are preserved
+in [Field and Query Reference](FIELD_AND_QUERY_REFERENCE.md). Current
+collection `OPTIONS` action schemas are preserved in
+[Tenant API Schema Reference](TENANT_API_SCHEMA_REFERENCE.md).
+The current application consumption and safety-gate status is recorded in the
+[MSM Implementation Register](../../product/IMPLEMENTATION_REGISTER.md) and
+[Controlled Write Activation](CONTROLLED_WRITE_ACTIVATION.md).
 
 ## 2. Authentication and account scope
 
@@ -287,8 +303,11 @@ They must not be exposed to customer clients.
 
 `POST /customers/{customer_id}/transactions/`
 
-The live OPTIONS schema marks only `category` as required. Relevant writable
-fields include:
+The vendor payment-integration guide requires `amount` and `category`, with
+`category` set to `PAY`, when forwarding a customer payment. `reference` is
+optional and SteamaCo generates one when it is omitted. The live `OPTIONS`
+schema marks only `category` as required, so MSM adopts the stricter vendor
+guide for payment submission. Relevant writable fields include:
 
 - `amount`;
 - `category`;
@@ -329,19 +348,23 @@ Important fields include provider, reference, payment timestamp, raw input,
 reason, amount, currency, customer/company association and STS token
 information.
 
-### 7.4 Unresolved financial guarantees
+### 7.4 Payment evidence and production constraints
 
-The API metadata does not confirm:
+The supplied SteamaCo payment guide confirms that a `PAY` transaction forwards
+a payment value, expressed to two decimal places, to update a specific
+consumer's balance. The Customer Transactions documentation also confirms that
+SteamaCo does not validate `reference` uniqueness for direct API integrations.
+This is a known absence of provider-side idempotency, not an unanswered field
+definition.
 
-- whether `reference` is unique;
-- whether an `Idempotency-Key` header is accepted or enforced;
-- how duplicate, delayed or reordered payment submissions behave;
-- whether `amount` adds credit, records money or represents another unit;
-- authoritative reversal/refund sequencing;
-- how STS tokens are issued, retrieved and invalidated;
-- webhook availability and signature rules.
+The documentation defines reversal creation using a `reverses` transaction ID
+and returns a linked `REV` transaction. MSM still owns its gateway refund,
+approval, ledger and customer-communication sequence.
 
-No live transaction was created during review.
+Before production activation MSM must validate duplicate-reference behavior,
+timeout-after-commit reconciliation, reversal balance effect, applicable
+meter/control-mode behavior, STS token delivery when relevant and actual error
+payloads. No live transaction was created during either read-only review.
 
 ## 8. Reports
 
@@ -494,16 +517,20 @@ The following block production integration:
 2. rate limits, retry headers and concurrency limits;
 3. sandbox and production separation;
 4. stable field/version change policy;
-5. exact payment/top-up request and response examples;
-6. reference uniqueness and idempotency guarantees;
-7. reversal, refund and STS-token lifecycle;
-8. webhook event types, delivery guarantees and signatures;
-9. reading retention, backfill, incremental filters and correction behavior;
-10. tariff field semantics, units, rounding and effective dates;
-11. report execution, status, retention and download delivery;
-12. directive submission and outcome lifecycle;
-13. tenant, site and user permission semantics;
-14. source-data export and termination provisions.
+5. direct payment-provider integration details, only if MicroAccess chooses
+   that model instead of forwarding payments;
+6. STS-token delivery behavior for any STS customer flow;
+7. reading retention, backfill, incremental filters and correction behavior;
+8. tariff field semantics, units, rounding and effective dates;
+9. report execution, status, retention and download delivery;
+10. directive submission and outcome lifecycle;
+11. tenant, site and user permission semantics;
+12. source-data export and termination provisions.
+
+The forwarded-payment endpoint, required payment fields, balance-update
+purpose and reversal request are documented. Duplicate, timeout and
+reconciliation behavior must be controlled and tested by MSM because the
+vendor explicitly does not enforce reference uniqueness.
 
 ## 14. Contract testing requirements
 

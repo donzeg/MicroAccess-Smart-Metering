@@ -92,4 +92,18 @@ describe('SteamaReadOnlyClient', () => {
     expect(String(thrown)).not.toContain('private upstream content');
     expect(String(thrown)).not.toContain('expired secret details');
   });
+
+  it('retries a rate-limited read with bounded backoff', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ token: 'secret-token' }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ detail: 'slow down' }), { status: 429 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ count: 31 }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await buildClient().request<{ count: number }>({ path: '/meters/' });
+
+    expect(result).toEqual({ count: 31 });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
 });

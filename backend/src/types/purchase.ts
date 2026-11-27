@@ -59,3 +59,11 @@ export interface PaymentCallbackPayload {
   amount?: number;
   providerReference?: string;
 }
+
+export interface PurchaseReconciliationEvidence {
+  providerStatus: 'credited';
+  providerReference: string;
+  observedAt: string;
+  source: 'provider_transaction' | 'provider_confirmation';
+  note: string;
+}

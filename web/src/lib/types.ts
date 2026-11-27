@@ -19,6 +19,73 @@ export type MeterOperationalRole =
 export type EnergyMixPeriod = 'hourly' | 'daily' | 'weekly' | 'monthly';
 export type EnergyMixTargetStatus = 'within_target' | 'below_target' | 'above_target' | 'no_data';
 
+export interface AedcBillCheck {
+	key: 'meter_units' | 'energy_charge' | 'vat' | 'current_bill' | 'amount_due';
+	label: string;
+	expected: number;
+	recorded: number;
+	variance: number;
+	unit: 'kWh' | 'NGN';
+	matched: boolean;
+}
+
+export interface AedcBill {
+	id: string;
+	billNumber: string;
+	accountNumber: string;
+	meterNumber: string;
+	billingPeriodStart: string;
+	billingPeriodEnd: string;
+	billingCycle: string;
+	dueDate: string | null;
+	previousActualReadingKwh: number;
+	latestActualReadingKwh: number;
+	multiplier: number;
+	billedUnitsKwh: number;
+	tariffNgnPerKwh: number;
+	vatRatePercent: number;
+	energyChargeNgn: number;
+	vatAmountNgn: number;
+	currentBillNgn: number;
+	paymentNgn: number;
+	netArrearsNgn: number;
+	totalAmountDueNgn: number;
+	sourceReference: string;
+	notes: string;
+	recordedBy: string;
+	createdAt: string;
+	updatedAt: string;
+	validation: {
+		status: 'matched' | 'review_required';
+		checkedAt: string;
+		checks: AedcBillCheck[];
+	};
+}
+
+export interface AedcBillInput {
+	billNumber: string;
+	accountNumber: string;
+	meterNumber: string;
+	billingPeriodStart: string;
+	billingPeriodEnd: string;
+	billingCycle: string;
+	dueDate: string | null;
+	previousActualReadingKwh: number;
+	latestActualReadingKwh: number;
+	multiplier: number;
+	billedUnitsKwh: number;
+	tariffNgnPerKwh: number;
+	vatRatePercent: number;
+	energyChargeNgn: number;
+	vatAmountNgn: number;
+	currentBillNgn: number;
+	paymentNgn: number;
+	netArrearsNgn: number;
+	totalAmountDueNgn: number;
+	sourceReference: string;
+	notes: string;
+}
+
 export interface MeterSummary {
 	providerId: string;
 	meterNumber: string;
@@ -617,7 +684,7 @@ export interface ManagementAlert {
 	action: string;
 	href: string;
 	observedAt: string;
-	source: 'operations' | 'energy_mix';
+	source: 'operations' | 'energy_mix' | 'provider_intelligence';
 }
 
 export interface ManagementAlertFeed {
@@ -635,4 +702,106 @@ export interface ManagementAlertFeed {
 export interface DashboardError {
 	code: string;
 	message: string;
+}
+
+export type SteamaResourceState = 'available' | 'empty' | 'unavailable';
+
+export interface SteamaResourceEvidence {
+	key: string;
+	label: string;
+	category: 'scope' | 'connectivity' | 'topology' | 'energy' | 'finance' | 'reporting' | 'reference';
+	path: string;
+	state: SteamaResourceState;
+	recordCount: number;
+	sampleLabels: string[];
+	errorCode: string | null;
+}
+
+export interface SteamaTimeSeriesEvidence {
+	key: string;
+	label: string;
+	path: string;
+	state: SteamaResourceState;
+	pointCount: number;
+	latestTimestamp: string | null;
+	latestValues: Record<string, number | string | boolean | null>;
+	errorCode: string | null;
+}
+
+export interface MeterOnboardingAssessment {
+	providerId: string;
+	meterNumber: string;
+	name: string;
+	customerName: string | null;
+	operationalRole: MeterOperationalRole;
+	connectivity: MeterConnectivity;
+	readiness: 'ready_for_observation' | 'needs_attention';
+	issues: string[];
+}
+
+export interface SteamaIntelligenceSnapshot {
+	dataSource: {
+		provider: 'SteamaCo';
+		mode: 'live_read_only';
+		retrievedAt: string;
+		range: { from: string; to: string; timezone: 'Africa/Lagos' };
+		cached: boolean;
+	};
+	scope: {
+		companyName: string | null;
+		currency: string | null;
+		capabilities: Record<string, boolean | null>;
+	};
+	summary: {
+		resourcesChecked: number;
+		resourcesAvailable: number;
+		resourcesEmpty: number;
+		resourcesUnavailable: number;
+		metersObserved: number;
+		metersOnline: number;
+		metersNeverOnline: number;
+		metersNeedingOnboardingAttention: number;
+		providerAlerts: number;
+		providerReports: number;
+		invalidPayments: number;
+	};
+	connectivity: {
+		communicationMethods: string[];
+		networkProviders: string[];
+		gatewayCount: number;
+		providerAlertCount: number;
+		dlmsEventCount: number;
+		availability: SteamaTimeSeriesEvidence[];
+	};
+	onboarding: {
+		readyForObservation: number;
+		needsAttention: number;
+		assessments: MeterOnboardingAssessment[];
+	};
+	topology: {
+		siteCount: number;
+		feederCount: number;
+		inverterCount: number;
+		utilityCount: number;
+		tagCount: number;
+		manufacturerCount: number;
+		oemCount: number;
+	};
+	energyAndFinance: {
+		series: SteamaTimeSeriesEvidence[];
+		providerReports: Array<{ id: string; name: string; reportType: string; author: string | null }>;
+		providerReportCount: number;
+		invalidPaymentCount: number;
+		paymentTransactionCount: number;
+		usageChargeTransactionCount: number;
+	};
+	resources: SteamaResourceEvidence[];
+	writeReadiness: {
+		providerWritesEnabled: false;
+		paymentPosting: string;
+		messaging: string;
+		configuration: string;
+		deviceCommands: string;
+	};
+	warnings: string[];
 }

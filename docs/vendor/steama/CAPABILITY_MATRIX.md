@@ -7,7 +7,15 @@ distinguishes resources that must be documented from resources that should be
 integrated into the first release.
 
 The evidence baseline is the authenticated `release/v4.40.0` review dated
-26 October 2026.
+26 October 2026, supplemented by the complete 66-page documentation catalogue,
+24-resource tenant API inventory and payment guide review dated
+25 November 2026.
+
+Implementation status as at 27 November 2026 is maintained in the
+[MSM Implementation Register](../../product/IMPLEMENTATION_REGISTER.md). The
+Provider Intelligence workspace now probes the documented read-side resources
+and records available, empty and unavailable results without inferring write
+authorization from advertised methods.
 
 ## 2. Decision vocabulary
 
@@ -31,12 +39,12 @@ The evidence baseline is the authenticated `release/v4.40.0` review dated
 | `/customers/` | Customer, balance and billing configuration | Mirror and map | 1 | MSM owns login identity and effective assignments |
 | `/meters/` | Meter inventory, assignment, state and diagnostics | Mirror | 1 | Resolve 26 unassigned meters before billing |
 | `/tags/` | Provider classification | Mirror selectively | 1 | MSM classifications remain authoritative locally |
-| `/transactions/` | Provider ledger | Mirror | 2 | Treat as provider ledger, not captured-money truth |
-| `/customers/{id}/transactions/` | Read and create customer transactions | Defer mutation | 4 | Payment body, units and idempotency require confirmation |
-| `/payments/invalid/` | Invalid-payment exceptions | Mirror | 4 | Map into reconciliation cases |
-| `/reports/` | Usage, uptime, anomaly, failed-payment and AMI reports | Integrate | 2 | Output-delivery contract is unresolved |
+| `/transactions/` | Provider ledger | Mirror | 2 | PAY and UCH evidence is consumed read-only; treat it as provider ledger, not captured-money truth |
+| `/customers/{id}/transactions/` | Read and create customer payments, adjustments and reversals | Implement behind controlled test gate | 4 | Basic `PAY` contract is confirmed; MSM must supply idempotency, uncertainty and reconciliation controls |
+| `/payments/invalid/` | Invalid-payment exceptions | Mirror | 4 | Read count is integrated into provider intelligence and management alerts; case-level reconciliation remains pending |
+| `/reports/` | Usage, uptime, anomaly, failed-payment and AMI reports | Integrate | 2 | Existing report register is read; creation/output-delivery contract remains gated |
 | `/stats/` | Derived operational analytics | Integrate as secondary views | 3 | Never use as billing source of truth |
-| `/alerts/` | Bypass, illegal-connection and payment-anomaly cases | Mirror | 3 | Preserve provider state and local acknowledgement separately |
+| `/alerts/` | Bypass, illegal-connection and payment-anomaly cases | Mirror | 3 | Provider alert evidence is integrated into management alerts; local acknowledgement remains pending |
 | `/messages/` | Directories for customer, agent and gateway messages | Conditional | 5 | Use only when channel delivery semantics are documented |
 | `/directives/` | Legacy directive/event history | Mirror for audit | 3 | Do not build new commands on v1 |
 | `/directives-v2/` | Current directive/event history | Mirror for audit | 3 | Creation endpoint and lifecycle are missing |

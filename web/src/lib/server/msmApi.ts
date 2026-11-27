@@ -1,5 +1,7 @@
 import type {
 	CustomerDetail,
+	AedcBill,
+	AedcBillInput,
 	DashboardError,
 	EnergyMix,
 	EnergyMixPeriod,
@@ -10,6 +12,7 @@ import type {
 	MeterSummary,
 	MeterUsageReport,
 	OperationsOverview,
+	SteamaIntelligenceSnapshot,
 	RevenueAnalysis
 } from '#lib/types.js';
 
@@ -264,4 +267,66 @@ export const recordFloorTenancy = async (
 		};
 	}
 	return { ok: true, status: response.status, data: payload as unknown as FloorPositionTenancyTimeline, error: null };
+};
+
+export const loadAedcBills = (fetcher: typeof fetch, token: string, limit = 24) =>
+	loadProtectedResource<{ bills: AedcBill[] }>(
+		fetcher,
+		token,
+		`/api/v1/aedc-bills?limit=${limit}`,
+		'The AEDC bill register could not be loaded.'
+	);
+
+export const loadSteamaIntelligence = (
+	fetcher: typeof fetch,
+	token: string,
+	forceRefresh = false,
+	days = 30
+) => {
+	const query = new URLSearchParams({ days: String(days) });
+	if (forceRefresh) query.set('refresh', 'true');
+	return loadProtectedResource<SteamaIntelligenceSnapshot>(
+		fetcher,
+		token,
+		`/api/v1/ops/steama/intelligence?${query.toString()}`,
+		'The SteamaCo intelligence view could not be loaded.'
+	);
+};
+
+export const loadLatestAedcBill = (fetcher: typeof fetch, token: string) =>
+	loadProtectedResource<{ bill: AedcBill | null }>(
+		fetcher,
+		token,
+		'/api/v1/aedc-bills/latest',
+		'The latest AEDC bill could not be loaded.'
+	);
+
+export const recordAedcBill = async (
+	fetcher: typeof fetch,
+	token: string,
+	input: AedcBillInput
+): Promise<ApiResult<AedcBill>> => {
+	let response: Response;
+	try {
+		response = await fetcher(`${apiBaseUrl()}/api/v1/aedc-bills`, {
+			method: 'POST',
+			headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', 'Content-Type': 'application/json' },
+			body: JSON.stringify(input)
+		});
+	} catch {
+		return { ok: false, status: 503, data: null, error: { code: 'backend_unavailable', message: 'The MSM service is not available yet.' } };
+	}
+	const payload = await safeJson(response);
+	if (!response.ok) {
+		return {
+			ok: false,
+			status: response.status,
+			data: null,
+			error: {
+				code: typeof payload.code === 'string' ? payload.code : 'aedc_bill_save_failed',
+				message: typeof payload.message === 'string' ? payload.message : 'The AEDC bill could not be saved.'
+			}
+		};
+	}
+	return { ok: true, status: response.status, data: payload as unknown as AedcBill, error: null };
 };

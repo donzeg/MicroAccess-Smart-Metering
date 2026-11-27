@@ -3,6 +3,7 @@ import type { PageServerLoad } from './$types';
 import {
 	loadEnergyMix,
 	loadFloorAnalysis,
+	loadLatestAedcBill,
 	loadOperationsOverview,
 	loadRevenueAnalysis
 } from '#lib/server/msmApi.js';
@@ -71,14 +72,15 @@ export const load: PageServerLoad = async ({ cookies, fetch, url }) => {
 	const range = customRange ?? resolved?.range ?? { from: today, to: today };
 	const forceRefresh = url.searchParams.get('refresh') === 'true';
 
-	const [operations, energyMix, revenue, floorAnalysis] = await Promise.all([
+	const [operations, energyMix, revenue, floorAnalysis, aedcBill] = await Promise.all([
 		loadOperationsOverview(fetch, token, forceRefresh),
 		loadEnergyMix(fetch, token, period, forceRefresh, range),
 		loadRevenueAnalysis(fetch, token, period, forceRefresh, range),
-		loadFloorAnalysis(fetch, token, period, forceRefresh, range)
+		loadFloorAnalysis(fetch, token, period, forceRefresh, range),
+		loadLatestAedcBill(fetch, token)
 	]);
 
-	if ([operations, energyMix, revenue, floorAnalysis].some((result) => result.status === 401)) {
+	if ([operations, energyMix, revenue, floorAnalysis, aedcBill].some((result) => result.status === 401)) {
 		clearManagementSession(cookies, url.protocol);
 		redirect(303, '/login');
 	}
@@ -88,12 +90,14 @@ export const load: PageServerLoad = async ({ cookies, fetch, url }) => {
 	if (energyMix.error) errors.push({ source: 'Energy mix', error: energyMix.error });
 	if (revenue.error) errors.push({ source: 'Energy valuation', error: revenue.error });
 	if (floorAnalysis.error) errors.push({ source: 'Floor performance', error: floorAnalysis.error });
+	if (aedcBill.error) errors.push({ source: 'AEDC bill register', error: aedcBill.error });
 
 	return {
 		operations: operations.data,
 		energyMix: energyMix.data,
 		revenue: revenue.data,
 		floorAnalysis: floorAnalysis.data,
+		latestAedcBill: aedcBill.data?.bill ?? null,
 		errors,
 		preset,
 		period,

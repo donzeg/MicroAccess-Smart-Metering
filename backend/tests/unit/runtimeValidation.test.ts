@@ -30,13 +30,13 @@ describe('validateRuntimeConfiguration', () => {
   it('requires an effective date whenever a bootstrap tariff is configured', () => {
     expect(() =>
       validateRuntimeConfiguration(
-        validConfiguration({ retailTariffNgnPerKwh: 203, retailTariffEffectiveFrom: null })
+        validConfiguration({ retailTariffNgnPerKwh: 209.5, retailTariffEffectiveFrom: null })
       )
     ).toThrow(/MSM_RETAIL_TARIFF_BOOTSTRAP_PAIR/);
     expect(() =>
       validateRuntimeConfiguration(
         validConfiguration({
-          retailTariffNgnPerKwh: 203,
+          retailTariffNgnPerKwh: 209.5,
           retailTariffEffectiveFrom: '2025-12-31T23:00:00.000Z'
         })
       )
@@ -46,7 +46,7 @@ describe('validateRuntimeConfiguration', () => {
   it('rejects an invalid bootstrap tariff effective date', () => {
     expect(() =>
       validateRuntimeConfiguration(
-        validConfiguration({ retailTariffNgnPerKwh: 203, retailTariffEffectiveFrom: 'not-a-date' })
+        validConfiguration({ retailTariffNgnPerKwh: 209.5, retailTariffEffectiveFrom: 'not-a-date' })
       )
     ).toThrow(/MSM_RETAIL_TARIFF_EFFECTIVE_FROM/);
   });

@@ -2,10 +2,12 @@ import { redirect } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 import {
 	loadEnergyMix,
+	loadAedcBills,
 	loadFloorAnalysis,
 	loadMeterUsageReport,
 	loadOperationsOverview,
-	loadRevenueAnalysis
+	loadRevenueAnalysis,
+	loadSteamaIntelligence
 } from '#lib/server/msmApi.js';
 import { clearManagementSession } from '#lib/server/session.js';
 import type { EnergyMixPeriod, MeterReportScope } from '#lib/types.js';
@@ -17,7 +19,9 @@ const reportTypes = [
 	'floor_consumption',
 	'revenue_valuation',
 	'operational_status',
-	'customer_accounts'
+	'customer_accounts',
+	'aedc_supplier_bills',
+	'provider_intelligence'
 ] as const;
 type ReportType = (typeof reportTypes)[number];
 
@@ -63,6 +67,8 @@ export const load: PageServerLoad = async ({ cookies, fetch, url }) => {
 	let energyMix = null;
 	let floorAnalysis = null;
 	let revenueAnalysis = null;
+	let aedcBills = null;
+	let providerIntelligence = null;
 	let reportError = overviewResult.error;
 	const range = { from, to };
 
@@ -82,6 +88,14 @@ export const load: PageServerLoad = async ({ cookies, fetch, url }) => {
 		const result = await loadRevenueAnalysis(fetch, token, period, refresh, range);
 		revenueAnalysis = result.data;
 		reportError = result.error;
+	} else if (!reportError && reportType === 'aedc_supplier_bills') {
+		const result = await loadAedcBills(fetch, token, 100);
+		aedcBills = result.data?.bills ?? null;
+		reportError = result.error;
+	} else if (!reportError && reportType === 'provider_intelligence') {
+		const result = await loadSteamaIntelligence(fetch, token, refresh, 30);
+		providerIntelligence = result.data;
+		reportError = result.error;
 	}
 
 	return {
@@ -90,6 +104,8 @@ export const load: PageServerLoad = async ({ cookies, fetch, url }) => {
 		energyMix,
 		floorAnalysis,
 		revenueAnalysis,
+		aedcBills,
+		providerIntelligence,
 		error: reportError,
 		filters: { reportType, scope, period, from, to, meterIds },
 		today

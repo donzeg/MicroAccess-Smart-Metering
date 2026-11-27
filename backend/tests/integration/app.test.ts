@@ -63,6 +63,58 @@ describe('MSM backend integration', () => {
     expect(response.json()).toMatchObject({ status: 'ok' });
   });
 
+  it('records and validates an AEDC supplier bill for management users', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/aedc-bills',
+      headers: { Authorization: `Bearer ${token}` },
+      payload: {
+        billNumber: 'AEDC-TEST-0001',
+        accountNumber: 'AEDC-ACCOUNT-1',
+        meterNumber: 'AEDC-METER-1',
+        billingPeriodStart: '2026-10-01',
+        billingPeriodEnd: '2026-11-01',
+        billingCycle: 'November 2026',
+        dueDate: '2026-11-18',
+        previousActualReadingKwh: 140981,
+        latestActualReadingKwh: 151214,
+        multiplier: 1,
+        billedUnitsKwh: 10233,
+        tariffNgnPerKwh: 209.5,
+        vatRatePercent: 7.5,
+        energyChargeNgn: 2143813.5,
+        vatAmountNgn: 160786.01,
+        currentBillNgn: 2304599.51,
+        paymentNgn: 1969771,
+        netArrearsNgn: -0.34,
+        totalAmountDueNgn: 2304599.17,
+        sourceReference: 'integration-test',
+        notes: ''
+      }
+    });
+
+    expect(response.statusCode).toBe(201);
+    expect(response.json()).toMatchObject({
+      tariffNgnPerKwh: 209.5,
+      validation: { status: 'matched' }
+    });
+
+    const listed = await app.inject({
+      method: 'GET',
+      url: '/api/v1/aedc-bills',
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    expect(listed.statusCode).toBe(200);
+    expect(listed.json().bills).toHaveLength(1);
+
+    const forbidden = await app.inject({
+      method: 'GET',
+      url: '/api/v1/aedc-bills',
+      headers: { Authorization: `Bearer ${customerToken}` }
+    });
+    expect(forbidden.statusCode).toBe(403);
+  });
+
   it('blocks unauthorized mapping requests', async () => {
     const response = await app.inject({ method: 'GET', url: '/api/v1/customers/1622913/meters' });
     expect(response.statusCode).toBe(401);
@@ -215,7 +267,8 @@ describe('MSM backend integration', () => {
       reconciled: expect.any(Number),
       stillFailed: expect.any(Number)
     });
-    expect(reconcileBatch.json().reconciled).toBeGreaterThanOrEqual(1);
+    expect(reconcileBatch.json().reconciled).toBe(0);
+    expect(reconcileBatch.json().stillFailed).toBeGreaterThanOrEqual(1);
 
     const purchase = await app.inject({
       method: 'GET',
@@ -224,7 +277,7 @@ describe('MSM backend integration', () => {
     });
 
     expect(purchase.statusCode).toBe(200);
-    expect(purchase.json().state).toBe('reconciled');
+    expect(purchase.json().state).toBe('failed');
 
     const metricsResponse = await app.inject({
       method: 'GET',
@@ -250,7 +303,8 @@ describe('MSM backend integration', () => {
         stillFailedReasons: expect.any(Object)
       }
     });
-    expect(metricsResponse.json().failedReconciliation.reconciled).toBeGreaterThanOrEqual(1);
+    expect(metricsResponse.json().failedReconciliation.reconciled).toBe(0);
+    expect(metricsResponse.json().failedReconciliation.stillFailed).toBeGreaterThanOrEqual(1);
 
     const customerMetricsResponse = await app.inject({
       method: 'GET',

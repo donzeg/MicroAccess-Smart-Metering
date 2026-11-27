@@ -46,7 +46,9 @@
 		floor_consumption: 'Floor consumption',
 		revenue_valuation: 'Revenue valuation',
 		operational_status: 'Operational status',
-		customer_accounts: 'Customer account snapshot'
+		customer_accounts: 'Customer account snapshot',
+		aedc_supplier_bills: 'AEDC supplier bill register',
+		provider_intelligence: 'Provider capability & onboarding'
 	};
 	const scopeLabels: Record<MeterReportScope, string> = {
 		all: 'All meters — comparison only',
@@ -55,7 +57,7 @@
 		customer_load: 'Prepaid / customer meters',
 		unclassified: 'Unclassified meters'
 	};
-	let dateBased = $derived(!['operational_status', 'customer_accounts'].includes(selectedReport));
+	let dateBased = $derived(!['operational_status', 'customer_accounts', 'provider_intelligence'].includes(selectedReport));
 	let meterBased = $derived(['meter_usage', 'data_quality'].includes(selectedReport));
 	let grouped = $derived(['source_mix', 'floor_consumption', 'revenue_valuation'].includes(selectedReport));
 	const meterMatchesScope = (meter: MeterSummary, scope: MeterReportScope): boolean => {
@@ -81,12 +83,16 @@
 	let revenueRows = $derived(data.revenueAnalysis?.buckets ?? []);
 	let operationalRows = $derived(data.overview?.meters ?? []);
 	let customerRows = $derived(data.overview?.customers ?? []);
+	let aedcRows = $derived((data.aedcBills ?? []).filter((bill) => bill.billingPeriodEnd >= data.filters.from && bill.billingPeriodStart <= data.filters.to));
+	let providerRows = $derived(data.providerIntelligence?.onboarding.assessments ?? []);
 	let activeRowCount = $derived((
 		data.filters.reportType === 'meter_usage' || data.filters.reportType === 'data_quality' ? meterRows
 			: data.filters.reportType === 'source_mix' ? sourceRows
 				: data.filters.reportType === 'floor_consumption' ? floorRows
 					: data.filters.reportType === 'revenue_valuation' ? revenueRows
-						: data.filters.reportType === 'operational_status' ? operationalRows : customerRows
+						: data.filters.reportType === 'operational_status' ? operationalRows
+							: data.filters.reportType === 'customer_accounts' ? customerRows
+								: data.filters.reportType === 'aedc_supplier_bills' ? aedcRows : providerRows
 	).length);
 	let visibleMeterRows = $derived(meterRows.slice((page - 1) * pageSize, page * pageSize));
 	let visibleSourceRows = $derived(sourceRows.slice((page - 1) * pageSize, page * pageSize));
@@ -94,6 +100,8 @@
 	let visibleRevenueRows = $derived(revenueRows.slice((page - 1) * pageSize, page * pageSize));
 	let visibleOperationalRows = $derived(operationalRows.slice((page - 1) * pageSize, page * pageSize));
 	let visibleCustomerRows = $derived(customerRows.slice((page - 1) * pageSize, page * pageSize));
+	let visibleAedcRows = $derived(aedcRows.slice((page - 1) * pageSize, page * pageSize));
+	let visibleProviderRows = $derived(providerRows.slice((page - 1) * pageSize, page * pageSize));
 	afterNavigate(() => {
 		selectedReport = data.filters.reportType;
 		draftScope = data.filters.scope;
@@ -143,6 +151,14 @@
 		if (data.filters.reportType === 'operational_status') return {
 			headers: ['Meter', 'Name', 'Role', 'Customer', 'Connectivity', 'Last reading', 'Latest register kWh', 'Relay state', 'SIM provider'],
 			rows: operationalRows.map((row) => [row.meterNumber, row.name, roleLabels[row.operationalRole], row.customerName, row.connectivityLabel, row.lastReadingAt, row.latestReadingKwh, row.relayOn, row.simProvider])
+		};
+		if (data.filters.reportType === 'aedc_supplier_bills') return {
+			headers: ['Bill number', 'Cycle', 'Period start', 'Period end', 'Meter', 'Previous reading kWh', 'Latest reading kWh', 'Billed units kWh', 'Tariff NGN/kWh', 'Energy charge NGN', 'VAT NGN', 'Current bill NGN', 'Payment NGN', 'Net arrears NGN', 'Total due NGN', 'Validation'],
+			rows: aedcRows.map((row) => [row.billNumber, row.billingCycle, row.billingPeriodStart, row.billingPeriodEnd, row.meterNumber, row.previousActualReadingKwh, row.latestActualReadingKwh, row.billedUnitsKwh, row.tariffNgnPerKwh, row.energyChargeNgn, row.vatAmountNgn, row.currentBillNgn, row.paymentNgn, row.netArrearsNgn, row.totalAmountDueNgn, row.validation.status])
+		};
+		if (data.filters.reportType === 'provider_intelligence') return {
+			headers: ['Meter', 'Name', 'Role', 'Customer', 'Connectivity', 'Readiness', 'Evidence gaps'],
+			rows: providerRows.map((row) => [row.meterNumber, row.name, roleLabels[row.operationalRole], row.customerName, row.connectivity, row.readiness, row.issues.join('; ')])
 		};
 		return {
 			headers: ['Customer', 'Account', 'Assigned meter', 'Naira balance', 'Energy balance kWh', 'Tariff band', 'Rate NGN/kWh', 'Site'],
@@ -208,6 +224,26 @@
 				{ label: 'Unassigned', value: String(summary.unassignedMeters), detail: 'No observed customer' }
 			];
 		}
+		if (data.filters.reportType === 'aedc_supplier_bills') {
+			const totalUnits = aedcRows.reduce((sum, bill) => sum + bill.billedUnitsKwh, 0);
+			const totalCurrent = aedcRows.reduce((sum, bill) => sum + bill.currentBillNgn, 0);
+			const reviewCount = aedcRows.filter((bill) => bill.validation.status === 'review_required').length;
+			return [
+				{ label: 'Supplier bills', value: String(aedcRows.length), detail: `${reviewCount} require arithmetic review` },
+				{ label: 'Billed energy', value: `${formatNumber(totalUnits)} kWh`, detail: 'AEDC physical invoice boundary' },
+				{ label: 'Current bill value', value: ngn(totalCurrent), detail: 'Includes invoice VAT' },
+				{ label: 'Latest tariff', value: aedcRows[0] ? `${formatNumber(aedcRows[0].tariffNgnPerKwh)} NGN/kWh` : 'No bill', detail: 'Before VAT' }
+			];
+		}
+		if (data.filters.reportType === 'provider_intelligence' && data.providerIntelligence) {
+			const summary = data.providerIntelligence.summary;
+			return [
+				{ label: 'Resources checked', value: String(summary.resourcesChecked), detail: `${summary.resourcesAvailable} available` },
+				{ label: 'Meters online', value: `${summary.metersOnline} / ${summary.metersObserved}`, detail: `${summary.metersNeverOnline} never online` },
+				{ label: 'Onboarding attention', value: String(summary.metersNeedingOnboardingAttention), detail: 'Evidence gaps remain' },
+				{ label: 'Provider alerts', value: String(summary.providerAlerts), detail: `${summary.invalidPayments} invalid payments` }
+			];
+		}
 		if (data.overview) {
 			const summary = data.overview.summary;
 			return [
@@ -224,17 +260,21 @@
 		if (data.filters.reportType === 'data_quality') notes.push('Reading coverage is the proportion of expected reporting intervals that contain an observed meter reading.');
 		if (data.filters.reportType === 'revenue_valuation') notes.push('Accrued energy revenue is valued from register-accounted consumption at the effective tariff. Recorded collections remain a separate commercial measure.');
 		if (data.filters.reportType === 'source_mix') notes.push('Source, bulk and downstream meters are kept as separate scopes to prevent energy from being counted twice.');
+		if (data.filters.reportType === 'aedc_supplier_bills') notes.push('AEDC supplier bills represent the physical invoice boundary and are not automatically reconciled to the current MSM measured boundary.');
+		if (data.filters.reportType === 'provider_intelligence') notes.push('This report is read-only evidence. Empty or unavailable resources do not authorize provider writes.');
 		for (const warning of data.meterReport?.warnings ?? data.energyMix?.warnings ?? data.floorAnalysis?.warnings ?? data.revenueAnalysis?.warnings ?? []) notes.push(warning);
+		for (const warning of data.providerIntelligence?.warnings ?? []) notes.push(warning);
 		return notes;
 	};
 	const buildExportDocument = (): ReportExportDocument => {
 		const table = csvData();
-		const isSnapshot = ['operational_status', 'customer_accounts'].includes(data.filters.reportType);
+		const isSnapshot = ['operational_status', 'customer_accounts', 'provider_intelligence'].includes(data.filters.reportType);
 		const specificMeters = data.filters.meterIds.length > 0 ? ` · ${data.filters.meterIds.length} specific meter(s)` : '';
 		const retrievedAt = data.meterReport?.dataSource.retrievedAt
 			?? data.energyMix?.dataSource.retrievedAt
 			?? data.floorAnalysis?.dataSource.retrievedAt
 			?? data.revenueAnalysis?.dataSource.retrievedAt
+			?? data.providerIntelligence?.dataSource.retrievedAt
 			?? data.overview?.dataSource.retrievedAt
 			?? null;
 		return {
@@ -297,7 +337,7 @@
 		<section class="state">{data.error.message}</section>
 	{:else}
 		<section class="report-heading panel">
-			<div><p>Generated report</p><h2>{reportLabels[data.filters.reportType]}</h2><span>{!['operational_status', 'customer_accounts'].includes(data.filters.reportType) ? `${data.filters.from} to ${data.filters.to}` : `Current provider snapshot · ${formatDateTime(data.overview?.dataSource.retrievedAt ?? null)}`}</span></div>
+			<div><p>Generated report</p><h2>{reportLabels[data.filters.reportType]}</h2><span>{!['operational_status', 'customer_accounts', 'provider_intelligence'].includes(data.filters.reportType) ? `${data.filters.from} to ${data.filters.to}` : `Current provider snapshot · ${formatDateTime(data.providerIntelligence?.dataSource.retrievedAt ?? data.overview?.dataSource.retrievedAt ?? null)}`}</span></div>
 			<div class="actions">
 				<button type="button" class="primary-export" disabled={exporting !== null} onclick={() => runExport('pdf')}><FileText size={15} />{exporting === 'pdf' ? 'Building PDF…' : 'Download PDF'}</button>
 				<button type="button" disabled={exporting !== null} onclick={() => runExport('excel')}><FileSpreadsheet size={15} />{exporting === 'excel' ? 'Building Excel…' : 'Download Excel'}</button>
@@ -321,6 +361,10 @@
 			<section class="kpis"><article><span>Accrued energy revenue</span><strong>{formatNaira(summary.accruedEnergyRevenueNgn)}</strong><small>{formatNumber(summary.totalKwh)} kWh</small></article><article><span>Solar revenue</span><strong>{formatNaira(summary.solarAccruedRevenueNgn)}</strong><small>{formatNumber(summary.solarKwh)} kWh</small></article><article><span>Shared supply revenue</span><strong>{formatNaira(summary.sharedSupplyAccruedRevenueNgn)}</strong><small>{formatNumber(summary.gridKwh)} kWh</small></article><article><span>Coverage</span><strong>{summary.coveragePercent.toFixed(1)}%</strong><small>Collections remain separate</small></article></section>
 		{:else if data.filters.reportType === 'operational_status' && data.overview}
 			{@const summary = data.overview.summary}<section class="kpis"><article><span>Total meters</span><strong>{summary.totalMeters}</strong><small>{summary.sourceMeters} source meters</small></article><article><span>Online now</span><strong>{summary.onlineMeters}</strong><small>Current provider status</small></article><article><span>Never online</span><strong>{summary.neverOnlineMeters}</strong><small>Requires commissioning</small></article><article><span>Unassigned</span><strong>{summary.unassignedMeters}</strong><small>No observed customer</small></article></section>
+		{:else if data.filters.reportType === 'aedc_supplier_bills'}
+			<section class="kpis">{#each exportSummary() as item}<article><span>{item.label}</span><strong>{item.value}</strong><small>{item.detail}</small></article>{/each}</section>
+		{:else if data.filters.reportType === 'provider_intelligence' && data.providerIntelligence}
+			<section class="kpis">{#each exportSummary() as item}<article><span>{item.label}</span><strong>{item.value}</strong><small>{item.detail}</small></article>{/each}</section>
 		{:else if data.overview}
 			{@const summary = data.overview.summary}<section class="kpis"><article><span>Customers</span><strong>{summary.totalCustomers}</strong><small>Provider accounts</small></article><article><span>With observed meter</span><strong>{summary.totalCustomers - summary.customersWithoutMeter}</strong><small>Current assignments</small></article><article><span>Without meter</span><strong>{summary.customersWithoutMeter}</strong><small>Assignment required</small></article><article><span>Tariff</span><strong>Effective rate</strong><small>Shown per customer row</small></article></section>
 		{/if}
@@ -340,6 +384,10 @@
 					<thead><tr><th>Period</th><th>Total energy</th><th>Solar</th><th>Grid / shared</th><th>Generator</th><th>Accrued revenue</th><th>Coverage</th></tr></thead><tbody>{#each visibleRevenueRows as row (row.key)}<tr><td data-label="Period"><strong>{row.label}</strong><span>{formatDateTime(row.from)} – {formatDateTime(row.to)}</span></td><td data-label="Total energy">{formatNumber(row.totalKwh)} kWh</td><td data-label="Solar">{formatNumber(row.solarKwh)} kWh</td><td data-label="Grid / shared">{formatNumber(row.gridKwh)} kWh</td><td data-label="Generator">{formatNumber(row.generatorKwh)} kWh</td><td data-label="Accrued revenue">{formatNaira(row.accruedEnergyRevenueNgn)}</td><td data-label="Coverage">{row.coveragePercent.toFixed(1)}%</td></tr>{/each}</tbody>
 				{:else if data.filters.reportType === 'operational_status'}
 					<thead><tr><th>Meter</th><th>Role</th><th>Customer</th><th>Connectivity</th><th>Last reading</th><th>Register</th><th>Relay</th></tr></thead><tbody>{#each visibleOperationalRows as row (row.providerId)}<tr><td data-label="Meter"><a href={`/meters/${row.providerId}`}><strong>{row.meterNumber}</strong><span>{row.name}</span></a></td><td data-label="Role">{roleLabels[row.operationalRole]}</td><td data-label="Customer">{row.customerName ?? 'Unassigned'}</td><td data-label="Connectivity">{row.connectivityLabel}</td><td data-label="Last reading">{formatDateTime(row.lastReadingAt)}</td><td data-label="Register">{formatNumber(row.latestReadingKwh)} kWh</td><td data-label="Relay">{row.relayOn === null ? 'Not provided' : row.relayOn ? 'On' : 'Off'}</td></tr>{/each}</tbody>
+				{:else if data.filters.reportType === 'aedc_supplier_bills'}
+					<thead><tr><th>Bill</th><th>Period</th><th>Meter</th><th>Billed units</th><th>Tariff</th><th>Current bill</th><th>Total due</th><th>Validation</th></tr></thead><tbody>{#each visibleAedcRows as row (row.id)}<tr><td data-label="Bill"><a href="/aedc-bills"><strong>{row.billNumber}</strong><span>{row.billingCycle}</span></a></td><td data-label="Period">{row.billingPeriodStart}<span>to {row.billingPeriodEnd}</span></td><td data-label="Meter">{row.meterNumber}</td><td data-label="Billed units">{formatNumber(row.billedUnitsKwh)} kWh</td><td data-label="Tariff">{formatNaira(row.tariffNgnPerKwh)}/kWh</td><td data-label="Current bill">{formatNaira(row.currentBillNgn)}</td><td data-label="Total due">{formatNaira(row.totalAmountDueNgn)}</td><td data-label="Validation">{row.validation.status === 'matched' ? 'Matched' : 'Review required'}</td></tr>{/each}</tbody>
+				{:else if data.filters.reportType === 'provider_intelligence'}
+					<thead><tr><th>Meter</th><th>Role</th><th>Customer</th><th>Connectivity</th><th>Readiness</th><th>Evidence gaps</th></tr></thead><tbody>{#each visibleProviderRows as row (row.providerId)}<tr><td data-label="Meter"><a href={`/meters/${row.providerId}`}><strong>{row.meterNumber}</strong><span>{row.name}</span></a></td><td data-label="Role">{roleLabels[row.operationalRole]}</td><td data-label="Customer">{row.customerName ?? 'Unassigned'}</td><td data-label="Connectivity">{row.connectivity}</td><td data-label="Readiness">{row.readiness === 'ready_for_observation' ? 'Ready for observation' : 'Needs attention'}</td><td data-label="Evidence gaps">{row.issues.length ? row.issues.join(', ') : 'None'}</td></tr>{/each}</tbody>
 				{:else}
 					<thead><tr><th>Customer</th><th>Meter</th><th>Naira balance</th><th>Energy balance</th><th>Tariff</th><th>Site</th></tr></thead><tbody>{#each visibleCustomerRows as row (row.providerId)}<tr><td data-label="Customer"><a href={`/customers/${row.providerId}`}><strong>{row.displayName}</strong><span>{row.accountNumber || 'No account number'}</span></a></td><td data-label="Meter">{row.assignedMeterNumber ?? 'Unassigned'}</td><td data-label="Naira balance">{formatNaira(row.accountBalance)}</td><td data-label="Energy balance">{formatNumber(row.energyBalanceKwh)} kWh</td><td data-label="Tariff">{row.tariffBand}<span>{formatNaira(row.energyPrice)}/kWh</span></td><td data-label="Site">{row.siteName}</td></tr>{/each}</tbody>
 				{/if}

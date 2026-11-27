@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { InMemoryPurchaseAuditLogRepository } from '../../src/repositories/inMemoryPurchaseAuditLogRepository.js';
 import { InMemoryPurchaseRepository } from '../../src/repositories/inMemoryPurchaseRepository.js';
@@ -102,7 +102,55 @@ describe('PurchaseService', () => {
     expect(retryResult.failureReasons).toEqual({ provider_unavailable: 1 });
   });
 
-  it('reconciles failed purchases in batch mode', async () => {
+  it('does not call the provider before payment has been confirmed', async () => {
+    const provider = new ProviderClient();
+    const postCustomerCredit = vi.spyOn(provider, 'postCustomerCredit');
+    const service = new PurchaseService(
+      provider,
+      new InMemoryPurchaseRepository(),
+      new InMemoryPurchaseAuditLogRepository()
+    );
+
+    const purchase = await service.initiate('1622913', 5000, 'corr-1');
+    const result = await service.creditViaProvider(purchase.id, 'corr-2');
+
+    expect(result.state).toBe('initiated');
+    expect(postCustomerCredit).not.toHaveBeenCalled();
+  });
+
+  it('does not allow a late callback to downgrade a finalized credit', async () => {
+    const service = new PurchaseService(
+      new ProviderClient(),
+      new InMemoryPurchaseRepository(),
+      new InMemoryPurchaseAuditLogRepository()
+    );
+
+    const purchase = await service.initiate('1622913', 5000, 'corr-1');
+    await service.markPaymentConfirmed(purchase.id, 'corr-2');
+    await service.creditViaProvider(purchase.id, 'corr-3');
+    const result = await service.processPaymentCallback({ purchaseId: purchase.id, status: 'failed' }, 'corr-4');
+
+    expect(result.state).toBe('credited');
+  });
+
+  it('fails a purchase when the callback amount does not match', async () => {
+    const service = new PurchaseService(
+      new ProviderClient(),
+      new InMemoryPurchaseRepository(),
+      new InMemoryPurchaseAuditLogRepository()
+    );
+
+    const purchase = await service.initiate('1622913', 5000, 'corr-1');
+    const result = await service.processPaymentCallback(
+      { purchaseId: purchase.id, status: 'confirmed', amount: 4900 },
+      'corr-2'
+    );
+
+    expect(result.state).toBe('failed');
+    expect(result.transitions.at(-1)?.note).toContain('did not match');
+  });
+
+  it('keeps failed purchases unresolved in batch mode until provider evidence is supplied', async () => {
     const service = new PurchaseService(
       new ProviderClient(),
       new InMemoryPurchaseRepository(),
@@ -121,10 +169,31 @@ describe('PurchaseService', () => {
     const reconcileResult = await service.reconcileFailedPurchases(10, 'corr-3');
 
     expect(reconcileResult.attempted).toBe(1);
-    expect(reconcileResult.reconciled).toBe(1);
-    expect(reconcileResult.stillFailed).toBe(0);
+    expect(reconcileResult.reconciled).toBe(0);
+    expect(reconcileResult.stillFailed).toBe(1);
 
     const updated = await service.getById(purchase.id);
-    expect(updated.state).toBe('reconciled');
+    expect(updated.state).toBe('failed');
+  });
+
+  it('reconciles only when authoritative provider evidence is supplied', async () => {
+    const service = new PurchaseService(
+      new ProviderClient(),
+      new InMemoryPurchaseRepository(),
+      new InMemoryPurchaseAuditLogRepository()
+    );
+    const purchase = await service.initiate('1622913', 5000, 'corr-1');
+    await service.processPaymentCallback({ purchaseId: purchase.id, status: 'failed' }, 'corr-2');
+
+    const result = await service.reconcile(purchase.id, 'corr-3', {
+      providerStatus: 'credited',
+      providerReference: 'steama-transaction-123',
+      observedAt: '2026-11-27T08:00:00.000Z',
+      source: 'provider_transaction',
+      note: 'Matched against the tenant PAY transaction feed.'
+    });
+
+    expect(result.state).toBe('reconciled');
+    expect(result.providerReference).toBe('steama-transaction-123');
   });
 });

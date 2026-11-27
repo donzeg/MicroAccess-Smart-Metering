@@ -1,0 +1,119 @@
+<script lang="ts">
+	import { Activity, CircleAlert, CircleCheck, Database, RadioTower, ShieldCheck, TriangleAlert, Waypoints } from '@lucide/svelte';
+	import AppShell from '#lib/components/AppShell.svelte';
+	import PageHeader from '#lib/components/PageHeader.svelte';
+	import { formatDateTime } from '#lib/format.js';
+	import type { PageProps } from './$types';
+
+	let { data }: PageProps = $props();
+	let readinessFilter = $state<'attention' | 'all' | 'ready'>('attention');
+	let resourceFilter = $state<'all' | 'available' | 'empty' | 'unavailable'>('all');
+	let snapshot = $derived(data.snapshot);
+	let onboarding = $derived((snapshot?.onboarding.assessments ?? []).filter((meter) =>
+		readinessFilter === 'all' || (readinessFilter === 'ready' ? meter.readiness === 'ready_for_observation' : meter.readiness === 'needs_attention')
+	));
+	let resources = $derived((snapshot?.resources ?? []).filter((resource) => resourceFilter === 'all' || resource.state === resourceFilter));
+	const issueLabel = (value: string) => value.split('_').map((part) => part[0]?.toUpperCase() + part.slice(1)).join(' ');
+</script>
+
+<svelte:head><title>Provider intelligence | MicroAccess Smart Metering</title></svelte:head>
+
+<AppShell active="intelligence">
+	<PageHeader
+		eyebrow="SteamaCo capability observatory"
+		title="Provider intelligence"
+		description="Read-only visibility across connectivity, onboarding, topology, energy, reports and payment evidence exposed to the MicroAccess tenant."
+		refreshHref={`/provider-intelligence?days=${data.days}&refresh=true`}
+	/>
+
+	{#if data.error}
+		<section class="state error"><CircleAlert size={20} /><div><strong>Provider intelligence could not be loaded</strong><span>{data.error.message}</span></div></section>
+	{:else if snapshot}
+		<section class="range-bar">
+			<div><span>Evidence window</span><strong>{data.days} days</strong><small>Updated {formatDateTime(snapshot.dataSource.retrievedAt)}</small></div>
+			<nav aria-label="Evidence window">
+				<a class:active={data.days === 7} href="/provider-intelligence?days=7">7 days</a>
+				<a class:active={data.days === 30} href="/provider-intelligence?days=30">30 days</a>
+				<a class:active={data.days === 90} href="/provider-intelligence?days=90">90 days</a>
+			</nav>
+			<span class="read-only"><ShieldCheck size={14} /> Provider writes disabled</span>
+		</section>
+
+		<section class="summary-grid">
+			<article><Database size={20} /><div><span>Resources checked</span><strong>{snapshot.summary.resourcesChecked}</strong><small>{snapshot.summary.resourcesAvailable} available · {snapshot.summary.resourcesEmpty} empty</small></div></article>
+			<article><RadioTower size={20} /><div><span>Meters online</span><strong>{snapshot.summary.metersOnline}<small> / {snapshot.summary.metersObserved}</small></strong><small>{snapshot.summary.metersNeverOnline} never online</small></div></article>
+			<article class:warn={snapshot.summary.metersNeedingOnboardingAttention > 0}><TriangleAlert size={20} /><div><span>Onboarding attention</span><strong>{snapshot.summary.metersNeedingOnboardingAttention}</strong><small>{snapshot.onboarding.readyForObservation} ready for observation</small></div></article>
+			<article><Waypoints size={20} /><div><span>Topology records</span><strong>{snapshot.topology.feederCount + snapshot.topology.inverterCount}</strong><small>{snapshot.topology.feederCount} feeders · {snapshot.topology.inverterCount} inverters</small></div></article>
+			<article><Activity size={20} /><div><span>Provider alerts</span><strong>{snapshot.summary.providerAlerts}</strong><small>{snapshot.connectivity.dlmsEventCount} DLMS events observed</small></div></article>
+		</section>
+
+		<section class="two-column">
+			<article class="panel">
+				<header><div><p>Connectivity evidence</p><h2>Network and availability</h2></div><RadioTower size={20} /></header>
+				<div class="metric-row"><span>Gateways</span><strong>{snapshot.connectivity.gatewayCount}</strong></div>
+				<div class="metric-row"><span>Communication methods</span><strong>{snapshot.connectivity.communicationMethods.join(', ') || 'Not returned'}</strong></div>
+				<div class="metric-row"><span>Network providers</span><strong>{snapshot.connectivity.networkProviders.join(', ') || 'Not returned'}</strong></div>
+				<div class="series-list">
+					{#each snapshot.connectivity.availability.slice(0, 12) as series (series.key)}
+						<div><span>{series.label}</span><strong class={series.state}>{series.state === 'available' ? `${series.pointCount} points` : series.state}</strong></div>
+					{:else}<p class="empty">No meter availability series were returned.</p>{/each}
+				</div>
+			</article>
+
+			<article class="panel">
+				<header><div><p>Energy and finance</p><h2>Documented time-series evidence</h2></div><Activity size={20} /></header>
+				<div class="metric-row"><span>PAY transactions</span><strong>{snapshot.energyAndFinance.paymentTransactionCount}</strong></div>
+				<div class="metric-row"><span>Usage-charge transactions</span><strong>{snapshot.energyAndFinance.usageChargeTransactionCount}</strong></div>
+				<div class="metric-row"><span>Invalid payments</span><strong>{snapshot.energyAndFinance.invalidPaymentCount}</strong></div>
+				<div class="series-list">
+					{#each snapshot.energyAndFinance.series as series (series.key)}
+						<div><span>{series.label}</span><strong class={series.state}>{series.state === 'available' ? `${series.pointCount} points` : series.state}</strong></div>
+					{/each}
+				</div>
+			</article>
+		</section>
+
+		<section class="panel register">
+			<header><div><p>Meter readiness</p><h2>Onboarding assessment</h2></div><div class="filters"><button class:active={readinessFilter === 'attention'} onclick={() => readinessFilter = 'attention'}>Attention</button><button class:active={readinessFilter === 'ready'} onclick={() => readinessFilter = 'ready'}>Ready</button><button class:active={readinessFilter === 'all'} onclick={() => readinessFilter = 'all'}>All</button></div></header>
+			<div class="table-wrap"><table>
+				<thead><tr><th>Meter</th><th>Role</th><th>Customer</th><th>Connectivity</th><th>Readiness evidence</th></tr></thead>
+				<tbody>{#each onboarding as meter (meter.providerId)}<tr>
+					<td data-label="Meter"><a href={`/meters/${meter.providerId}`}><strong>{meter.meterNumber || meter.name}</strong><span>{meter.name}</span></a></td>
+					<td data-label="Role">{issueLabel(meter.operationalRole)}</td><td data-label="Customer">{meter.customerName ?? 'Unassigned'}</td>
+					<td data-label="Connectivity"><span class="status" class:good={meter.connectivity === 'online'}>{issueLabel(meter.connectivity)}</span></td>
+					<td data-label="Evidence"><div class="chips">{#each meter.issues as issue}<span>{issueLabel(issue)}</span>{:else}<span class="good"><CircleCheck size={12} /> Ready for observation</span>{/each}</div></td>
+				</tr>{:else}<tr><td colspan="5" class="empty">No meters match this readiness filter.</td></tr>{/each}</tbody>
+			</table></div>
+		</section>
+
+		<section class="panel register">
+			<header><div><p>Reporting and backfill evidence</p><h2>Provider report register</h2></div><span class="read-note">Read-only · creation disabled</span></header>
+			<div class="resource-grid reports">{#each snapshot.energyAndFinance.providerReports as report (report.id)}<article>
+				<div><span>{issueLabel(report.reportType)}</span><strong>{report.name}</strong><code>{report.author ?? 'Provider author not returned'}</code></div>
+				<p class="available">available</p>
+			</article>{:else}<p class="empty">No existing provider reports were returned. MSM historical archives remain the source for local backfill and reporting.</p>{/each}</div>
+		</section>
+
+		<section class="panel register">
+			<header><div><p>Tenant API evidence</p><h2>Resource availability register</h2></div><div class="filters"><button class:active={resourceFilter === 'all'} onclick={() => resourceFilter = 'all'}>All</button><button class:active={resourceFilter === 'available'} onclick={() => resourceFilter = 'available'}>Available</button><button class:active={resourceFilter === 'empty'} onclick={() => resourceFilter = 'empty'}>Empty</button><button class:active={resourceFilter === 'unavailable'} onclick={() => resourceFilter = 'unavailable'}>Unavailable</button></div></header>
+			<div class="resource-grid">{#each resources as resource (resource.key)}<article>
+				<div><span>{issueLabel(resource.category)}</span><strong>{resource.label}</strong><code>{resource.path}</code></div>
+				<p class={resource.state}>{resource.state}</p><b>{resource.recordCount}</b>
+			</article>{/each}</div>
+		</section>
+
+		{#if snapshot.warnings.length > 0}<section class="warnings">{#each snapshot.warnings as warning}<span>{warning}</span>{/each}</section>{/if}
+	{/if}
+</AppShell>
+
+<style>
+	.state,.panel,.range-bar,.summary-grid article,.warnings{box-sizing:border-box;border:1px solid var(--line);border-radius:1rem;background:var(--surface);box-shadow:var(--shadow-sm)}
+	.state{display:flex;gap:.75rem;padding:1rem;color:var(--danger)}.state strong,.state span{display:block}.state span{margin-top:.2rem;font-size:.68rem}
+	.range-bar{display:flex;align-items:center;gap:1rem;margin-bottom:.75rem;padding:.8rem 1rem}.range-bar>div{margin-right:auto}.range-bar span,.range-bar strong,.range-bar small{display:block}.range-bar span,.range-bar small{color:var(--text-muted);font-size:.58rem}.range-bar strong{color:var(--navy);font-size:.8rem}.range-bar nav{display:flex;gap:.3rem}.range-bar a,.filters button{padding:.42rem .58rem;border:1px solid var(--line);border-radius:.55rem;background:var(--surface);color:var(--text-muted);font-size:.6rem;font-weight:800;text-decoration:none;cursor:pointer}.range-bar a.active,.filters button.active{border-color:var(--sky);background:var(--pale-blue);color:var(--blue)}.range-bar .read-only{display:flex;align-items:center;gap:.32rem;padding:.34rem .52rem;border-radius:999px;background:color-mix(in srgb,var(--success) 10%,transparent);color:var(--success);font-weight:800}
+	.summary-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:.65rem;margin-bottom:.75rem}.summary-grid article{display:flex;min-width:0;gap:.65rem;padding:.85rem;color:var(--blue)}.summary-grid article.warn{color:var(--warning)}.summary-grid span,.summary-grid strong,.summary-grid small{display:block}.summary-grid span{color:var(--text-muted);font-size:.58rem}.summary-grid strong{margin-top:.15rem;color:var(--navy);font-size:1.2rem}.summary-grid strong small{display:inline;font-size:.62rem}.summary-grid small{margin-top:.12rem;color:var(--text-muted);font-size:.54rem}
+	.two-column{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem;margin-bottom:.75rem}.panel{min-width:0;padding:1rem}.panel header{display:flex;align-items:flex-start;justify-content:space-between;gap:.75rem;margin-bottom:.75rem}.panel header p{margin:0 0 .25rem;color:var(--steel);font-size:.58rem;font-weight:900;letter-spacing:.08em;text-transform:uppercase}.panel h2{margin:0;color:var(--navy);font-size:1rem}.metric-row,.series-list>div{display:flex;align-items:center;justify-content:space-between;gap:.75rem;padding:.55rem 0;border-top:1px solid var(--line-soft);font-size:.64rem}.metric-row span,.series-list span{color:var(--text-muted)}.metric-row strong,.series-list strong{color:var(--navy);text-align:right}.available{color:var(--success)!important}.empty{color:var(--text-muted)!important}.unavailable{color:var(--danger)!important}.series-list{margin-top:.3rem}
+	.filters{display:flex;flex-wrap:wrap;gap:.3rem}.table-wrap{overflow:auto;border:1px solid var(--line-soft);border-radius:.75rem}table{width:100%;border-collapse:collapse;font-size:.65rem}th{padding:.65rem;background:var(--surface-soft);color:var(--text-muted);font-size:.55rem;text-align:left;text-transform:uppercase;white-space:nowrap}td{padding:.68rem;border-top:1px solid var(--line-soft);color:var(--text);vertical-align:top}td a{color:inherit;text-decoration:none}td strong,td span{display:block}td strong{color:var(--navy)}td span{margin-top:.12rem;color:var(--text-muted);font-size:.56rem}.status{display:inline-block;padding:.22rem .4rem;border-radius:999px;background:color-mix(in srgb,var(--warning) 12%,transparent);color:var(--warning)}.status.good,.chips span.good{color:var(--success)}.chips{display:flex;flex-wrap:wrap;gap:.25rem}.chips span{display:inline-flex;align-items:center;gap:.2rem;margin:0;padding:.22rem .4rem;border-radius:999px;background:var(--surface-soft);color:var(--text-muted);font-size:.52rem}.register{margin-bottom:.75rem}
+	.resource-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.5rem}.resource-grid article{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:.55rem;padding:.7rem;border:1px solid var(--line-soft);border-radius:.7rem}.resource-grid span,.resource-grid strong,.resource-grid code{display:block}.resource-grid span{color:var(--steel);font-size:.5rem;font-weight:900;text-transform:uppercase}.resource-grid strong{margin-top:.12rem;color:var(--navy);font-size:.66rem}.resource-grid code{margin-top:.18rem;color:var(--text-muted);font-size:.5rem;overflow-wrap:anywhere}.resource-grid p{margin:0;font-size:.54rem;font-weight:850;text-transform:uppercase}.resource-grid b{color:var(--navy);font-size:.86rem}.resource-grid.reports article{grid-template-columns:minmax(0,1fr) auto}.read-note{color:var(--text-muted);font-size:.56rem;font-weight:800}.warnings{display:grid;gap:.3rem;padding:.8rem;color:var(--warning);font-size:.6rem}
+	@media(max-width:1199px){.summary-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.resource-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+	@media(max-width:799px){.range-bar,.panel header{align-items:stretch;flex-direction:column}.range-bar>div{margin-right:0}.range-bar nav{display:grid;grid-template-columns:repeat(3,1fr)}.range-bar a{text-align:center}.two-column,.summary-grid,.resource-grid{grid-template-columns:1fr}.table-wrap{overflow:visible;border:0}table,tbody,tr,td{display:block;width:100%;box-sizing:border-box}thead{display:none}tbody{display:grid;gap:.6rem}tr{border:1px solid var(--line);border-radius:.75rem;overflow:hidden}td{display:grid;grid-template-columns:minmax(7rem,36%) minmax(0,1fr);gap:.5rem}td::before{content:attr(data-label);color:var(--text-muted);font-size:.55rem;font-weight:850;text-transform:uppercase}.empty{display:block}.empty::before{display:none}}
+</style>

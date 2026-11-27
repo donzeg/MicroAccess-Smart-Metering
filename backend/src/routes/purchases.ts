@@ -22,6 +22,14 @@ const retryPendingSchema = z.object({
   limit: z.number().int().min(1).max(100).default(20)
 });
 
+const reconciliationEvidenceSchema = z.object({
+  providerStatus: z.literal('credited'),
+  providerReference: z.string().min(1).max(200),
+  observedAt: z.coerce.date(),
+  source: z.enum(['provider_transaction', 'provider_confirmation']),
+  note: z.string().min(3).max(1000)
+});
+
 const auditLogQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(500).default(100)
 });
@@ -145,9 +153,17 @@ export const registerPurchaseRoutes = async (app: FastifyInstance): Promise<void
       return reply.code(400).send({ message: 'Invalid purchase id' });
     }
 
+    const evidence = reconciliationEvidenceSchema.safeParse(request.body);
+    if (!evidence.success) {
+      return reply.code(400).send({ message: 'Authoritative provider evidence is required for reconciliation', errors: evidence.error.flatten() });
+    }
+
     const correlationId = request.headers['x-correlation-id']?.toString() ?? randomUUID();
     try {
-      const purchase = await app.purchaseService.reconcile(params.data.purchaseId, correlationId);
+      const purchase = await app.purchaseService.reconcile(params.data.purchaseId, correlationId, {
+        ...evidence.data,
+        observedAt: evidence.data.observedAt.toISOString()
+      });
       return reply.send(purchase);
     } catch {
       return reply.code(404).send({ message: 'Purchase not found' });

@@ -3,6 +3,7 @@ import type { CreditProvider } from './providerClient.js';
 import type { PurchaseAuditLogRepository, PurchaseRepository } from '../repositories/interfaces.js';
 import type {
   PaymentCallbackPayload,
+  PurchaseReconciliationEvidence,
   PurchaseAuditLog,
   PurchaseAuditLogQuery,
   PurchaseListQuery,
@@ -152,8 +153,15 @@ export class PurchaseService {
       return record;
     }
 
-    if (record.state === 'initiated') {
-      await this.transition(record, 'payment_confirmed_credit_pending', correlationId, 'Auto-moved to pending before credit posting.');
+    if (record.state !== 'payment_confirmed_credit_pending') {
+      await this.appendAudit({
+        purchaseId: record.id,
+        action: 'provider_credit_blocked',
+        message: 'Provider credit was blocked because payment is not confirmed and pending credit.',
+        correlationId,
+        metadata: { currentState: record.state }
+      });
+      return record;
     }
 
     await this.appendAudit({
@@ -196,6 +204,23 @@ export class PurchaseService {
         callbackProviderReference: payload.providerReference ?? null
       }
     });
+
+    if (record.state === 'credited' || record.state === 'reconciled') {
+      await this.appendAudit({
+        purchaseId: record.id,
+        action: 'terminal_callback_ignored',
+        message: 'A later payment callback was recorded but could not downgrade a finalized purchase.',
+        correlationId,
+        metadata: { currentState: record.state, callbackStatus: payload.status }
+      });
+      return record;
+    }
+
+    if (payload.amount !== undefined && Math.abs(payload.amount - record.amount) > 0.000001) {
+      return this.transition(record, 'failed', correlationId, 'Payment callback amount did not match the initiated purchase.');
+    }
+
+    if (payload.providerReference) record.providerReference = payload.providerReference;
 
     if (payload.status === 'failed') {
       return this.transition(record, 'failed', correlationId, 'Payment callback marked the payment as failed.');
@@ -249,7 +274,11 @@ export class PurchaseService {
     return 'unknown_reason';
   }
 
-  async reconcile(purchaseId: string, correlationId: string): Promise<PurchaseRecord> {
+  async reconcile(
+    purchaseId: string,
+    correlationId: string,
+    evidence: PurchaseReconciliationEvidence
+  ): Promise<PurchaseRecord> {
     const record = await this.mustGet(purchaseId);
     if (record.state !== 'failed') {
       await this.appendAudit({
@@ -264,7 +293,21 @@ export class PurchaseService {
       return record;
     }
 
-    return this.transition(record, 'reconciled', correlationId, 'Manual or scheduled reconciliation completed.');
+    record.providerReference = evidence.providerReference;
+    await this.appendAudit({
+      purchaseId: record.id,
+      action: 'reconciliation_evidence_recorded',
+      message: 'Authoritative provider evidence was recorded for reconciliation.',
+      correlationId,
+      metadata: {
+        providerStatus: evidence.providerStatus,
+        providerReference: evidence.providerReference,
+        observedAt: evidence.observedAt,
+        source: evidence.source,
+        note: evidence.note
+      }
+    });
+    return this.transition(record, 'reconciled', correlationId, 'Provider evidence confirmed that the failed local purchase was credited.');
   }
 
   async reconcileFailedPurchases(limit: number, correlationId: string): Promise<ReconcileFailedResult> {
@@ -277,19 +320,16 @@ export class PurchaseService {
     };
 
     for (const purchase of failedPurchases) {
-      const updated = await this.reconcile(purchase.id, correlationId);
-      if (updated.state === 'reconciled') {
-        result.reconciled += 1;
-      } else if (updated.state === 'failed') {
-        result.stillFailed += 1;
-        this.reconciliationTelemetry.failedReconciliation.stillFailedReasons['failed_state_persisted'] =
-          (this.reconciliationTelemetry.failedReconciliation.stillFailedReasons['failed_state_persisted'] ?? 0) + 1;
-      } else {
-        result.stillFailed += 1;
-        this.reconciliationTelemetry.failedReconciliation.stillFailedReasons[`unexpected_state_${updated.state}`] =
-          (this.reconciliationTelemetry.failedReconciliation.stillFailedReasons[`unexpected_state_${updated.state}`] ?? 0) +
-          1;
-      }
+      await this.appendAudit({
+        purchaseId: purchase.id,
+        action: 'reconciliation_deferred',
+        message: 'Automated reconciliation left the purchase failed because no authoritative provider evidence was supplied.',
+        correlationId,
+        metadata: { currentState: purchase.state }
+      });
+      result.stillFailed += 1;
+      this.reconciliationTelemetry.failedReconciliation.stillFailedReasons['provider_evidence_required'] =
+        (this.reconciliationTelemetry.failedReconciliation.stillFailedReasons['provider_evidence_required'] ?? 0) + 1;
     }
 
     this.reconciliationTelemetry.failedReconciliation.cycles += 1;

@@ -1,4 +1,4 @@
-import { loadEnergyMix, loadOperationsOverview } from '#lib/server/msmApi.js';
+import { loadEnergyMix, loadOperationsOverview, loadSteamaIntelligence } from '#lib/server/msmApi.js';
 import type {
 	DashboardError,
 	ManagementAlert,
@@ -54,12 +54,13 @@ export const loadManagementAlertFeed = async (
 	forceRefresh = false
 ): Promise<ManagementAlertResult> => {
 	const today = lagosToday();
-	const [operations, energyMix] = await Promise.all([
+	const [operations, energyMix, intelligence] = await Promise.all([
 		loadOperationsOverview(fetcher, token, forceRefresh),
-		loadEnergyMix(fetcher, token, 'hourly', forceRefresh, { from: today, to: today })
+		loadEnergyMix(fetcher, token, 'hourly', forceRefresh, { from: today, to: today }),
+		loadSteamaIntelligence(fetcher, token, forceRefresh, 30)
 	]);
 
-	if (operations.status === 401 || energyMix.status === 401) {
+	if (operations.status === 401 || energyMix.status === 401 || intelligence.status === 401) {
 		return {
 			ok: false,
 			status: 401,
@@ -136,6 +137,54 @@ export const loadManagementAlertFeed = async (
 		}
 	} else if (energyMix.error) {
 		warnings.push(`Energy alerts unavailable: ${energyMix.error.message}`);
+	}
+
+	if (intelligence.data) {
+		observedAt.push(intelligence.data.dataSource.retrievedAt);
+		if (intelligence.data.summary.providerAlerts > 0) {
+			alerts.push({
+				id: 'provider:active_alerts',
+				title: 'SteamaCo provider alerts require review',
+				description: `${intelligence.data.summary.providerAlerts} provider ${intelligence.data.summary.providerAlerts === 1 ? 'alert is' : 'alerts are'} visible to the MicroAccess tenant.`,
+				severity: 'high',
+				category: 'connectivity',
+				affectedCount: intelligence.data.summary.providerAlerts,
+				action: 'Review provider connectivity evidence and correlate it with the affected meters.',
+				href: '/provider-intelligence?days=30',
+				observedAt: intelligence.data.dataSource.retrievedAt,
+				source: 'provider_intelligence'
+			});
+		}
+		if (intelligence.data.summary.invalidPayments > 0) {
+			alerts.push({
+				id: 'provider:invalid_payments',
+				title: 'Invalid provider payments detected',
+				description: `${intelligence.data.summary.invalidPayments} invalid payment ${intelligence.data.summary.invalidPayments === 1 ? 'record is' : 'records are'} present in SteamaCo.`,
+				severity: 'critical',
+				category: 'commercial',
+				affectedCount: intelligence.data.summary.invalidPayments,
+				action: 'Reconcile each invalid payment against the local purchase ledger before any retry.',
+				href: '/provider-intelligence?days=30',
+				observedAt: intelligence.data.dataSource.retrievedAt,
+				source: 'provider_intelligence'
+			});
+		}
+		if (intelligence.data.summary.resourcesUnavailable > 0) {
+			alerts.push({
+				id: 'provider:resources_unavailable',
+				title: 'Provider resources are unavailable',
+				description: `${intelligence.data.summary.resourcesUnavailable} documented SteamaCo ${intelligence.data.summary.resourcesUnavailable === 1 ? 'resource could' : 'resources could'} not be read using the current tenant contract.`,
+				severity: 'medium',
+				category: 'configuration',
+				affectedCount: intelligence.data.summary.resourcesUnavailable,
+				action: 'Validate the tenant permission, endpoint contract and required query parameters.',
+				href: '/provider-intelligence?days=30',
+				observedAt: intelligence.data.dataSource.retrievedAt,
+				source: 'provider_intelligence'
+			});
+		}
+	} else if (intelligence.error) {
+		warnings.push(`Provider intelligence alerts unavailable: ${intelligence.error.message}`);
 	}
 
 	alerts.sort((left, right) =>

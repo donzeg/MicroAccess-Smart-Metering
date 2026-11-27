@@ -16,11 +16,13 @@ const ExcelJS = require('exceljs');
 const OUT_DIR = path.join(__dirname, 'management');
 fs.mkdirSync(OUT_DIR, { recursive: true });
 
-const REPORT_DATE = new Date(Date.UTC(2026, 10, 12));
+const REPORT_DATE = new Date(Date.UTC(2026, 10, 23));
 const START_DATE = new Date(Date.UTC(2026, 9, 26));
-const REPORT_DAY = 18;
+const REPORT_DAY = 29;
 const TOTAL_DAYS = 30;
 const SNAPSHOT_AT = '12 November 2026, 21:05 UTC';
+const REPORTING_PERIOD = '13-23 November 2026';
+const API_SERVICE_FEE_USD = 3900;
 
 const KPI = {
   totalMeters: 31,
@@ -106,14 +108,18 @@ const planTasks = [
   ['M02', 'Meter estate', 'Functional bench testing', 1, 24, 'In Progress', '14 confirmed tested and working; latest physical-test count unchanged'],
   ['M03', 'Meter estate', 'Identity, SIM, GPRS and backend reconciliation', 1, 24, 'In Progress', '18 have connected at least once; 13 have never connected'],
   ['V01', 'Vendor support', 'Repair five submitted meters', 3, 9, 'Complete', '5 of 5 functionally repaired'],
-  ['V02', 'Vendor support', 'Provider connectivity and interval-data assurance', 8, 27, 'In Progress', 'Current snapshot: 1 online; 3 seen in 24 hours'],
+  ['V02', 'Vendor support', 'Provider connectivity and interval-data assurance', 8, 30, 'In Progress', 'External-antenna trial requested for persistently offline meters'],
+  ['V03', 'Vendor support', 'SteamaCo API service and commercial confirmation', 22, 30, 'In Progress', 'Selected APIs tested successfully; one-time US$3,900 full-service fee confirmed'],
   ['A01', 'Application MVP', 'Secure live read-only provider integration', 1, 15, 'Complete', 'Authenticated SteamaCo read-only data is operational'],
   ['A02', 'Application MVP', 'Multi-page operations and management workspace', 6, 18, 'Complete', 'Command centre, meters, customers, exceptions and reports'],
   ['A03', 'Application MVP', 'Energy mix, revenue/cost and floor analytics', 10, 18, 'Complete', 'Indicative dashboards delivered with data-coverage labels'],
   ['A04', 'Application MVP', 'Historical store and data-quality controls', 14, 27, 'In Progress', 'Long-term independent history and interval-gap handling'],
   ['C01', 'Customer integration', 'Customer, floor and meter mapping validation', 8, 26, 'In Progress', '33 customers; 6 observed meter assignments'],
   ['B01', 'Billing readiness', 'Document tariff, source split and settlement rules', 16, 28, 'In Progress', 'NGN 203/kWh is configurable; settlement remains outside the MVP phase'],
-  ['B02', 'Billing readiness', 'Define payment and credit API production workflow', 20, 30, 'Planned', 'Scheduled for the production phase after SteamaCo contracts, sandbox and commercial terms are confirmed'],
+  ['B02', 'Billing readiness', 'Define payment and credit API production workflow', 20, 30, 'Planned', 'Included in the SteamaCo API service; safety, finance and acceptance gates remain required'],
+  ['S01', 'Source metering', 'Relocate grid meter to dedicated transformer/grid line', 26, 30, 'In Progress', 'Physical move arranged to remove the current combined grid/generator reading'],
+  ['S02', 'Source metering', 'Install spare bulk meter on generator line', 26, 30, 'Planned', 'Separates generator consumption from the dedicated grid source'],
+  ['P01', 'Expansion', 'Price additional bulk meters and external antennas', 27, 30, 'In Progress', 'Quotation request to accompany the antenna request'],
   ['Q01', 'Assurance', 'End-to-end pilot, management demonstration and handover', 21, 30, 'In Progress', 'Evidence pack and continuation register'],
   ['O01', 'Governance', 'Daily scorecard and weekly management update', 1, 30, 'In Progress', 'Numerical progress and decision visibility']
 ];
@@ -127,7 +133,7 @@ const appCapabilities = [
   ['Revenue & cost', 'Delivered with data caveat', 'Configurable NGN 203/kWh analytics; not yet settlement-grade'],
   ['Floor operations', 'Delivered', 'Ground floor through fifth floor, tenant structure and trends'],
   ['Reports & analytics', 'Delivered', 'Management reporting and export-oriented operational analysis'],
-  ['Production payments / credit', 'Gated', 'Planned for the production phase after the SteamaCo write contract and operating controls are confirmed'],
+  ['Production payments / credit', 'Gated', 'Provider service is commercially defined; finance, safety, sandbox and operating controls remain required before activation'],
   ['Independent long-term history', 'In Progress', 'The preservation of intervals beyond provider retention and communication gaps is being developed']
 ];
 
@@ -136,7 +142,80 @@ const assuranceItems = [
   ['TF-02', 'Connectivity reporting', 'We confirmed 18 meters have connected at least once, 13 have never connected, 1 was online and 3 were seen within 24 hours at the snapshot.', 'The application now reports each connectivity state separately.'],
   ['TF-03', 'Historical-data behaviour', 'We confirmed that communication gaps can appear later as cumulative register movement rather than a complete hourly replay.', 'Energy charts now display comparison coverage alongside the reported usage.'],
   ['TF-04', 'Daystar comparison', 'We reviewed the October and November Daystar reports against the available SteamaCo readings.', 'The generator leg and the main differences between both data sources are documented.'],
-  ['TF-05', 'Application boundary', 'The current energy and revenue analytics are management indicators within the read-only MVP.', 'Payment, customer credit and remote commands remain outside the current MVP phase.']
+  ['TF-05', 'Application boundary', 'The current energy and revenue analytics are management indicators within the read-only MVP.', 'Payment, customer credit and remote commands remain disabled pending controlled production acceptance.'],
+  ['TF-06', 'Connectivity remediation', 'SteamaCo recommended external antennas for meters with prolonged communications gaps.', 'Two test units have been requested for a one-to-two-week field trial before wider procurement.'],
+  ['TF-07', 'Source-meter separation', 'The current grid meter sits on a line that also carries generator supply.', 'Relocation to the transformer/grid side and installation of a separate generator meter are planned.']
+];
+
+const apiOperations = [
+  ['AUTH-01', 'Authentication', 'POST', '/get-token/', 'Live', 'Server-to-server authentication'],
+  ['RO-01', 'Read-only', 'GET', '/meters/', 'Live', 'Meter inventory and current condition'],
+  ['RO-02', 'Read-only', 'GET', '/meters/{meter_id}/', 'Live', 'Individual meter details'],
+  ['RO-03', 'Read-only', 'GET', '/customers/', 'Live', 'Customer inventory'],
+  ['RO-04', 'Read-only', 'GET', '/customers/{customer_id}/', 'Live', 'Customer account and balance information'],
+  ['RO-05', 'Read-only', 'GET', '/customers/{customer_id}/balances/', 'Live', 'Balance history'],
+  ['RO-06', 'Read-only', 'GET', '/customers/{customer_id}/transactions/', 'Live', 'Customer transaction history'],
+  ['RO-07', 'Read-only', 'GET', '/customers/{customer_id}/meters/', 'Live', 'Customer-to-meter relationship'],
+  ['RO-08', 'Read-only', 'GET', '/sites/', 'Live', 'Site hierarchy'],
+  ['RO-09', 'Read-only', 'GET', '/sites/{site_id}/utilities/', 'Live', 'Site utility definitions'],
+  ['RO-10', 'Read-only', 'GET', '/sites/{site_id}/utilities/{utility_id}/readings/', 'Live', 'Cumulative and interval readings'],
+  ['RO-11', 'Read-only', 'GET', '/meters/{meter_id}/directives/', 'Live', 'Meter reading and command-event history'],
+  ['RO-12', 'Read-only', 'GET', '/transactions/', 'Live', 'Provider-wide transaction ledger'],
+  ['RO-13', 'Read-only', 'GET', '/my-account/', 'Required next', 'Account, permissions, currency and timezone'],
+  ['RO-14', 'Read-only', 'GET', '/projects/', 'Required next', 'Provider project hierarchy'],
+  ['RO-15', 'Read-only', 'GET', '/utilities/', 'Required next', 'Utility names, units and definitions'],
+  ['RO-16', 'Read-only', 'GET', '/sites/{site_id}/utilities/{utility_id}/usage/', 'Required next', 'Provider-calculated usage series'],
+  ['RO-17', 'Read-only', 'GET', '/meters/{meter_id}/dlms-event-logs/', 'Required next', 'Tamper and protocol events'],
+  ['RO-18', 'Read-only', 'GET', '/meters/{meter_id}/availability-hours/', 'Required next', 'Supply availability'],
+  ['RO-19', 'Read-only', 'GET', '/meters/{meter_id}/comms_uptime/', 'Required next', 'Communications reliability'],
+  ['RO-20', 'Read-only', 'GET', '/meters/{meter_id}/audit-log/', 'Required next', 'Provider-side meter audit history'],
+  ['RO-21', 'Read-only', 'GET', '/alerts/', 'Required next', 'Operational and payment-anomaly alerts'],
+  ['RO-22', 'Read-only', 'GET', '/directives/', 'Required next', 'Legacy directive history'],
+  ['RO-23', 'Read-only', 'GET', '/directives-v2/', 'Required next', 'Current directive history'],
+  ['RO-24', 'Read-only', 'GET', '/dlms-event-logs/', 'Required next', 'Estate-wide DLMS event history'],
+  ['RO-25', 'Read-only', 'GET', '/reports/', 'Required next', 'Report requests and records'],
+  ['RO-26', 'Read-only', 'GET', '/stats/', 'Required next', 'Secondary operational statistics'],
+  ['RO-27', 'Read-only', 'GET', '/payments/invalid/', 'Required next', 'Failed and invalid payment evidence'],
+  ['RO-28', 'Read-only', 'GET', '/tags/', 'Required next', 'Provider classification tags'],
+  ['RO-29', 'Read-only', 'GET', '/meters/manufacturers/', 'Required next', 'Meter manufacturer reference'],
+  ['RO-30', 'Read-only', 'GET', '/meter-original-equipment-manufacturers/', 'Required next', 'OEM and hardware reference'],
+  ['RO-31', 'Read-only', 'GET', '/feeders/', 'Conditional', 'Feeder topology and loss reporting'],
+  ['RO-32', 'Read-only', 'GET', '/inverters/', 'Conditional', 'Solar inverter information'],
+  ['RO-33', 'Read-only', 'GET', '/bitharvesters/', 'Conditional', 'Communications-gateway information'],
+  ['RO-34', 'Read-only', 'GET', '/messages/', 'Conditional', 'Message directories'],
+  ['RO-35', 'Read-only', 'GET', '/customers/{customer_id}/messages/', 'Conditional', 'Customer communication history'],
+  ['RO-36', 'Read-only', 'GET', '/agents/', 'Conditional', 'Payment-agent channel'],
+  ['OW-01', 'Operational write', 'POST', '/reports/', 'Disabled', 'Request usage, uptime, anomaly or AMI report'],
+  ['OW-02', 'Operational write', 'POST', '/customers/', 'Disabled', 'Create provider customer'],
+  ['OW-03', 'Operational write', 'PATCH', '/customers/{customer_id}/', 'Disabled', 'Update customer or billing configuration'],
+  ['OW-04', 'Operational write', 'POST', '/meters/', 'Disabled', 'Register meter'],
+  ['OW-05', 'Operational write', 'PATCH', '/meters/{meter_id}/', 'Disabled', 'Update meter configuration or assignment'],
+  ['OW-06', 'Operational write', 'POST', '/customers/{customer_id}/meters/', 'Disabled', 'Assign meter to customer'],
+  ['OW-07', 'Operational write', 'POST', '/tags/', 'Disabled', 'Create provider classification'],
+  ['OW-08', 'Operational write', 'POST', '/customers/{customer_id}/tags/', 'Disabled', 'Apply customer tag'],
+  ['OW-09', 'Operational write', 'POST', '/meters/{meter_id}/tags/', 'Disabled', 'Apply meter tag'],
+  ['OW-10', 'Operational write', 'POST', '/customers/{customer_id}/messages/', 'Disabled', 'Send customer message'],
+  ['FW-01', 'Financial write', 'POST', '/customers/{customer_id}/transactions/', 'Disabled', 'Post payment, credit, adjustment or reversal'],
+  ['FW-02', 'Financial write', 'POST', '/payments/invalid/', 'Disabled', 'Record or reconcile invalid payment']
+];
+
+const vendorContractGaps = [
+  ['VC-01', 'Credit/top-up contract', 'Request fields, amount meaning, units, sign convention and response examples'],
+  ['VC-02', 'Idempotency contract', 'Unique-reference rules and protection against duplicate credit'],
+  ['VC-03', 'Reversal/refund contract', 'Credit reversal and STS-token handling'],
+  ['VC-04', 'Credit status and webhook', 'Accepted, rejected, pending and reversed events with signatures'],
+  ['VC-05', 'Remote directive API', 'Controlled connect/disconnect submission and device-outcome lifecycle'],
+  ['VC-06', 'Historical report/backfill', 'Completion, failure, download, retention and reliable date/cursor filters']
+];
+
+const expansionItems = [
+  ['EXP-01', 'External meter antenna', '2 test units', 'Requested', 'One-to-two-week field trial', 'Confirm whether antennas restore persistent connectivity before wider purchase'],
+  ['EXP-02', 'Grid source meter', 'Relocate existing unit', 'Arranged', 'Transformer/grid side', 'Separate the dedicated grid reading from the current shared grid/generator line'],
+  ['EXP-03', 'Generator source meter', 'Use remaining spare bulk meter', 'Planned', 'Main generator line', 'Establish a dedicated generator reading'],
+  ['EXP-04', 'BOI generator meter', '1 bulk meter', 'Planned', '250 kVA plaza generator used by BOI', 'Measure generator energy attributable to the highest-consumption tenant'],
+  ['EXP-05', 'BOI tenant meter', '1 bulk meter', 'Reconciliation required', 'BOI full-floor load', 'Confirm whether the existing BOI bulk-meter record is the installed unit before procuring another'],
+  ['EXP-06', 'Ground-floor supermarket meter', '1 bulk meter', 'Potential', 'Supermarket load', 'Include after load and onboarding scope are confirmed'],
+  ['EXP-07', 'Vendor quotation', 'Antennas and additional bulk meters', 'To be requested', 'SteamaCo commercial response', 'Obtain itemised pricing alongside the antenna request']
 ];
 
 function statusColor(status) {
@@ -258,7 +337,7 @@ pptx.layout = 'LAYOUT_WIDE';
 pptx.author = 'MicroAccess Smart Metering Project';
 pptx.company = 'MicroAccess';
 pptx.subject = 'Weekly update for the 30-day meter stabilisation and application MVP programme';
-pptx.title = 'MicroAccess Smart Metering Weekly Management Update - 12 November 2026';
+pptx.title = 'MicroAccess Smart Metering Weekly Management Update - 23 November 2026';
 pptx.lang = 'en-NG';
 pptx.theme = { headFontFace: 'Aptos Display', bodyFontFace: 'Aptos', lang: 'en-NG' };
 
@@ -281,7 +360,7 @@ pptx.theme = { headFontFace: 'Aptos Display', bodyFontFace: 'Aptos', lang: 'en-N
     x: 0.72, y: 1.46, w: 6.9, h: 2.2, fontFace: 'Aptos Display', fontSize: 31,
     bold: true, color: C.white, margin: 0, fit: 'shrink', valign: 'mid'
   });
-  slide.addText('Day 18 position: live operational MVP delivered; meter testing, connectivity monitoring and management reporting continue.', {
+  slide.addText('Day 29 position: SteamaCo API service agreed, field reliability trial requested and dedicated source-meter separation planned.', {
     x: 0.75, y: 4.03, w: 6.95, h: 0.82, fontFace: 'Aptos', fontSize: 14,
     color: C.pale, margin: 0, fit: 'shrink'
   });
@@ -289,10 +368,10 @@ pptx.theme = { headFontFace: 'Aptos Display', bodyFontFace: 'Aptos', lang: 'en-N
     x: 8.05, y: 4.02, w: 4.48, h: 1.72, rectRadius: 0.06,
     fill: { color: C.navy }, line: { color: C.midBlue, width: 0.9 }
   });
-  slide.addText('DAY 18', { x: 8.36, y: 4.28, w: 1.3, h: 0.22, fontFace: 'Aptos', fontSize: 8, bold: true, color: C.sky, charSpacing: 1.4, margin: 0 });
-  slide.addText('18', { x: 8.34, y: 4.65, w: 1.1, h: 0.52, fontFace: 'Aptos Display', fontSize: 28, bold: true, color: C.white, margin: 0 });
-  slide.addText('meters connected at least once', { x: 9.3, y: 4.79, w: 2.8, h: 0.25, fontFace: 'Aptos', fontSize: 10.5, color: C.pale, margin: 0, fit: 'shrink' });
-  slide.addText('Reporting period: 4-12 November 2026  |  Programme started: 26 October 2026', {
+  slide.addText('API SERVICE', { x: 8.36, y: 4.28, w: 1.5, h: 0.22, fontFace: 'Aptos', fontSize: 8, bold: true, color: C.sky, charSpacing: 1.4, margin: 0 });
+  slide.addText('$3,900', { x: 8.34, y: 4.65, w: 1.65, h: 0.52, fontFace: 'Aptos Display', fontSize: 25, bold: true, color: C.white, margin: 0 });
+  slide.addText('one-time fee for the required SteamaCo API service', { x: 9.9, y: 4.69, w: 2.2, h: 0.45, fontFace: 'Aptos', fontSize: 9.5, color: C.pale, margin: 0, fit: 'shrink' });
+  slide.addText(`Reporting period: ${REPORTING_PERIOD}  |  Programme started: 26 October 2026`, {
     x: 0.75, y: 6.72, w: 9.3, h: 0.23, fontFace: 'Aptos', fontSize: 9, color: C.pale, margin: 0
   });
   slide.addText('MICROACCESS', { x: 10.55, y: 6.65, w: 1.95, h: 0.28, fontFace: 'Aptos', fontSize: 9, bold: true, color: C.white, charSpacing: 2.1, align: 'right', margin: 0 });
@@ -302,28 +381,22 @@ pptx.theme = { headFontFace: 'Aptos Display', bodyFontFace: 'Aptos', lang: 'en-N
 {
   const slide = pptx.addSlide();
   slide.background = { color: C.paper };
-  addTitle(slide, 'Executive position', 'Day 18: MVP delivered and meter visibility established', `Provider snapshot: ${SNAPSHOT_AT}. Functional test and backend connectivity are reported separately.`);
+  addTitle(slide, 'Executive position', 'Day 29: production inputs are becoming commercially and operationally defined', `Current-week decisions are shown below. Meter telemetry figures remain the last validated provider baseline from ${SNAPSHOT_AT}.`);
   const kpis = [
-    [0.6, KPI.totalMeters, 'Meters in estate', 'Controlled register', C.teal],
-    [3.04, KPI.functionallyTested, 'Functionally tested', 'Last confirmed physical result', C.green],
-    [5.48, KPI.everConnected, 'Ever connected', '58% reached provider at least once', C.blue],
-    [7.92, KPI.neverConnected, 'Never connected', '42% have no provider reading', C.red],
-    [10.36, KPI.onlineNow, 'Online at snapshot', '3 seen within 24 hours', C.amber]
+    [0.6, '$3,900', 'SteamaCo API service', 'One-time fee while the service relationship remains active', C.teal],
+    [3.04, 13, 'API operations live', '1 authentication + 12 read-only', C.green],
+    [5.48, 49, 'Verified API inventory', '36 read + 10 operational write + 2 financial write + auth', C.blue],
+    [7.92, 2, 'Antenna trial units', 'Requested for one-to-two-week field test', C.amber],
+    [10.36, 3, 'Priority source meters', 'Grid relocation, generator meter and BOI expansion', C.purple]
   ];
   kpis.forEach(k => addKpi(slide, k[0], 1.9, 2.22, k[1], k[2], k[3], k[4]));
-
-  slide.addText('Connection reach', { x: 0.65, y: 3.55, w: 2.1, h: 0.25, fontFace: 'Aptos Display', fontSize: 13, bold: true, color: C.navy, margin: 0 });
-  slide.addText('At least one provider reading is evidence of reachability—not proof of commissioning stability.', { x: 2.43, y: 3.59, w: 6.6, h: 0.22, fontFace: 'Aptos', fontSize: 8.8, color: C.gray, margin: 0 });
-  const barX = 0.66, barY = 4.02, barW = 11.94;
-  slide.addShape(pptx.ShapeType.roundRect, { x: barX, y: barY, w: barW, h: 0.44, rectRadius: 0.08, fill: { color: C.soft }, line: { transparency: 100 } });
-  slide.addShape(pptx.ShapeType.roundRect, { x: barX, y: barY, w: barW * KPI.everConnected / KPI.totalMeters, h: 0.44, rectRadius: 0.08, fill: { color: C.blue }, line: { transparency: 100 } });
-  slide.addText('18 connected at least once', { x: 1.0, y: 4.12, w: 2.4, h: 0.18, fontFace: 'Aptos', fontSize: 8, bold: true, color: C.white, margin: 0 });
-  slide.addText('13 never connected', { x: 9.95, y: 4.12, w: 1.85, h: 0.18, fontFace: 'Aptos', fontSize: 8, bold: true, color: C.gray, align: 'right', margin: 0 });
-
-  addCard(slide, 0.66, 4.83, 3.77, 1.24, 'Functional recovery', 'Five meters taken to SteamaCo were repaired. Four connectivity units and one firmware unit were returned working.', C.green, '5 OF 5');
-  addCard(slide, 4.57, 4.83, 3.77, 1.24, 'Current communications', 'One meter was online at the snapshot; two additional source meters had reported within the previous 24 hours.', C.amber, '3 RECENT');
-  addCard(slide, 8.48, 4.83, 4.12, 1.24, 'Management interpretation', 'Backend reachability has been demonstrated; persistent communications and complete interval history are not yet demonstrated.', C.red, 'ASSURANCE');
-  addPill(slide, '14 FUNCTIONALLY TESTED  |  18 EVER CONNECTED  |  1 ONLINE NOW', 3.56, 6.43, 6.2, C.navy);
+  addCard(slide, 0.66, 3.55, 3.77, 1.6, 'API position', 'Selected APIs are enabled for controlled testing and initial consumption works. The fee covers the broader service required—not only the current 49-operation inventory.', C.green, 'CONFIRMED');
+  addCard(slide, 4.57, 3.55, 3.77, 1.6, 'Connectivity response', 'SteamaCo recommended external antennas for long-offline meters. Two units have been requested for a one-to-two-week proof test.', C.amber, 'TRIAL');
+  addCard(slide, 8.48, 3.55, 4.12, 1.6, 'Source visibility', 'The grid meter will move to the transformer/grid side and the remaining spare bulk meter will be installed on the generator line.', C.blue, 'SEPARATE');
+  slide.addShape(pptx.ShapeType.roundRect, { x: 0.66, y: 5.48, w: 11.94, h: 0.72, rectRadius: 0.05, fill: { color: C.navy }, line: { transparency: 100 } });
+  slide.addText('Management focus', { x: 0.94, y: 5.72, w: 1.35, h: 0.22, fontFace: 'Aptos Display', fontSize: 11, bold: true, color: C.white, margin: 0 });
+  slide.addText('Approve controlled API onboarding, validate the antenna remedy before scale purchase, and complete dedicated source metering before relying on grid-versus-generator reporting.', { x: 2.3, y: 5.65, w: 9.7, h: 0.34, fontFace: 'Aptos', fontSize: 9.2, color: C.pale, margin: 0, fit: 'shrink' });
+  addPill(slide, 'CURRENT WEEK: COMMERCIAL CLARITY  |  FIELD VALIDATION  |  SOURCE SEPARATION', 3.2, 6.43, 6.9, C.teal);
   addBrand(slide, 2, 'Executive snapshot');
 }
 
@@ -331,14 +404,14 @@ pptx.theme = { headFontFace: 'Aptos Display', bodyFontFace: 'Aptos', lang: 'en-N
 {
   const slide = pptx.addSlide();
   slide.background = { color: C.paper };
-  addTitle(slide, 'This week', 'What has been achieved', 'The programme now combines physical meter recovery, live provider visibility and a management-ready operational application.');
-  addCard(slide, 0.6, 1.9, 3.88, 1.66, 'Meter estate measured', 'Live status for all 31 meters is now interpreted as ever connected, never connected, currently online and last seen—rather than a single ambiguous Active label.', C.teal, '31 METERS');
-  addCard(slide, 4.72, 1.9, 3.88, 1.66, 'MVP deployed', 'The application is running under PM2 with PostgreSQL, protected staff access, provider sync and operational pages available over the VPN.', C.blue, 'LIVE MVP');
-  addCard(slide, 8.84, 1.9, 3.88, 1.66, 'Energy interpretation', 'Solar, non-solar incoming supply, revenue/cost and floor views were built with filters and explicit data-coverage warnings.', C.green, 'ANALYTICS');
-  addCard(slide, 0.6, 3.84, 3.88, 1.66, 'Source topology clarified', 'The meter labelled Grid actually reads the shared grid + generator incomer. The application and current reporting now reflect that physical position.', C.amber, 'CONTROL');
-  addCard(slide, 4.72, 3.84, 3.88, 1.66, 'Daystar reports reviewed', 'The generator leg and monthly energy reports were compared with Steama readings; reconciliation points are now documented for joint verification.', C.purple, 'REVIEWED');
-  addCard(slide, 8.84, 3.84, 3.88, 1.66, 'Production boundary retained', 'Payment, customer credit, remote commands and settlement remain disabled until vendor contracts and data-quality controls are certified.', C.red, 'GATED');
-  addPill(slide, 'CURRENT RESULT: WORKING MANAGEMENT MVP  |  PRODUCTION INTEGRATION IS A SEPARATE PHASE', 2.48, 6.36, 8.38, C.navy);
+  addTitle(slide, 'This reporting period', 'What moved forward', 'Commercial, field and metering decisions now provide a clearer path from the working MVP to a controlled operational service.');
+  addCard(slide, 0.6, 1.9, 3.88, 1.66, 'API tests successful', 'SteamaCo opened selected interfaces for testing and the application demonstrated successful consumption of the permitted APIs.', C.green, 'PROVEN');
+  addCard(slide, 4.72, 1.9, 3.88, 1.66, 'Commercial position confirmed', 'A one-time US$3,900 fee covers the required API service while MicroAccess remains on the SteamaCo platform.', C.blue, 'US$3,900');
+  addCard(slide, 8.84, 1.9, 3.88, 1.66, 'Antenna trial requested', 'Two external antennas were requested for a one-to-two-week trial on meters with prolonged connectivity gaps.', C.amber, '2 UNITS');
+  addCard(slide, 0.6, 3.84, 3.88, 1.66, 'Dedicated grid reading', 'The existing grid meter is planned to move from the shared incoming line to the transformer/grid side.', C.teal, 'ARRANGED');
+  addCard(slide, 4.72, 3.84, 3.88, 1.66, 'Dedicated generator reading', 'The remaining spare bulk meter is planned for the generator line so generator energy can be measured separately.', C.purple, 'PLANNED');
+  addCard(slide, 8.84, 3.84, 3.88, 1.66, 'Expansion scope defined', 'Future bulk-meter demand covers the BOI generator/tenant position and possibly the ground-floor supermarket; itemised pricing is required.', C.red, 'PROCURE');
+  addPill(slide, 'FIELD TESTING CONTINUES  |  NO NEW FIRST-TIME-CONNECTION RESULT IS CLAIMED IN THIS UPDATE', 2.16, 6.36, 9.0, C.navy);
   addBrand(slide, 3, 'Weekly achievements');
 }
 
@@ -375,16 +448,36 @@ pptx.theme = { headFontFace: 'Aptos Display', bodyFontFace: 'Aptos', lang: 'en-N
   addBrand(slide, 4, 'Application MVP');
 }
 
-// Slide 5: technical review completed
+// Slide 5: SteamaCo API service
 {
   const slide = pptx.addSlide();
   slide.background = { color: C.paper };
-  addTitle(slide, 'Technical review completed', 'What we confirmed during this week', 'The application now reflects these findings so management can interpret the available data correctly.');
+  addTitle(slide, 'SteamaCo API position', 'Full required API service confirmed at a one-time US$3,900 fee', 'The service remains active for the duration of the SteamaCo relationship and includes provider-side API work, maintenance and technical support.');
+  addKpi(slide, 0.65, 1.85, 2.4, '13', 'Operations live now', '1 authentication + 12 read-only', C.green);
+  addKpi(slide, 3.18, 1.85, 2.4, '49', 'Verified inventory', 'Current internal requirement register', C.blue);
+  addKpi(slide, 5.71, 1.85, 2.4, '36', 'Read-only operations', '12 live, 18 next and 6 conditional', C.teal);
+  addKpi(slide, 8.24, 1.85, 2.4, '12', 'Write operations', '10 operational + 2 financial; all disabled', C.red);
+  addKpi(slide, 10.77, 1.85, 1.9, '6', 'Contract gaps', 'Must be resolved before activation', C.amber);
+  addCard(slide, 0.65, 3.48, 3.75, 1.74, 'What the fee covers', 'Required API access, provider-side interface creation, integration support, maintenance and ongoing technical support while MicroAccess uses the SteamaCo service.', C.teal, 'SERVICE');
+  addCard(slide, 4.58, 3.48, 3.75, 1.74, 'What the 49 means', 'The 49 operations are MicroAccess’s verified requirement inventory. They are not represented as the commercial ceiling of the SteamaCo service.', C.blue, 'INVENTORY');
+  addCard(slide, 8.51, 3.48, 4.14, 1.74, 'Control boundary', 'Payment, credit, remote commands and other mutations stay disabled until sandbox, approval, idempotency, reversal, security and audit controls pass.', C.red, 'GATED');
+  slide.addShape(pptx.ShapeType.roundRect, { x: 0.65, y: 5.58, w: 12.0, h: 0.7, rectRadius: 0.05, fill: { color: C.navy }, line: { transparency: 100 } });
+  slide.addText('Commercial follow-up', { x: 0.94, y: 5.81, w: 1.55, h: 0.22, fontFace: 'Aptos Display', fontSize: 11, bold: true, color: C.white, margin: 0 });
+  slide.addText('Request a written schedule confirming whether SteamaCo presents the US$3,900 as one bundled service or provides an itemised API breakdown.', { x: 2.53, y: 5.72, w: 9.6, h: 0.38, fontFace: 'Aptos', fontSize: 9.2, color: C.pale, margin: 0, fit: 'shrink' });
+  addPill(slide, 'EXACT FEE: US$3,900  |  ONE-TIME  |  VALID WHILE THE STEAMACO SERVICE REMAINS ACTIVE', 2.25, 6.45, 8.85, C.teal);
+  addBrand(slide, 5, 'SteamaCo API position');
+}
+
+// Slide 6: field reliability and metering expansion
+{
+  const slide = pptx.addSlide();
+  slide.background = { color: C.paper };
+  addTitle(slide, 'Field reliability and expansion', 'Connectivity remediation and dedicated source metering', 'The field plan separates short-term proof tests from wider hardware procurement and keeps unverified assumptions visible.');
   const items = [
-    ['01', 'Source classification confirmed', 'We confirmed that the meter labelled Grid is installed on the shared grid and generator incoming cable.', 'The MVP now presents this source as Non-Solar Incoming Supply.'],
-    ['02', 'Connectivity visibility improved', 'We separated ever connected, never connected, currently online and seen-within-24-hours results.', 'Management can now see reachability and current status as distinct measures.'],
-    ['03', 'Historical behaviour reviewed', 'We confirmed that communication gaps can appear later as cumulative changes rather than a complete hourly replay.', 'The energy views now display comparison coverage with the usage charts.'],
-    ['04', 'Daystar comparison completed', 'October and November reports were reviewed alongside the available SteamaCo readings.', 'The generator leg and the main differences between both data sources are documented.']
+    ['01', 'External-antenna proof test', 'SteamaCo recommended antennas for meters that remain without connectivity for extended periods.', 'Two units requested for a one-to-two-week trial before any wider purchase.'],
+    ['02', 'Dedicated grid position', 'The current grid meter reads a line that also carries generator supply and therefore cannot isolate true grid energy.', 'Move the existing meter to the transformer/grid side.'],
+    ['03', 'Dedicated generator position', 'A separate generator source is required for a complete energy-mix and cost interpretation.', 'Install the remaining spare bulk meter on the main generator line.'],
+    ['04', 'Expansion procurement', 'BOI is the highest-consumption tenant and uses the plaza 250 kVA generator; a supermarket meter is also being considered.', 'Request itemised prices and reconcile the existing BOI meter record before buying another BOI unit.']
   ];
   items.forEach((it, i) => {
     const y = 1.86 + i * 1.13;
@@ -395,15 +488,15 @@ pptx.theme = { headFontFace: 'Aptos Display', bodyFontFace: 'Aptos', lang: 'en-N
     slide.addText(it[2], { x: 3.24, y: y + 0.15, w: 4.35, h: 0.47, fontFace: 'Aptos', fontSize: 8.5, color: C.ink, margin: 0, fit: 'shrink' });
     slide.addText(it[3], { x: 7.87, y: y + 0.15, w: 4.42, h: 0.47, fontFace: 'Aptos', fontSize: 8.5, bold: true, color: C.teal, margin: 0, fit: 'shrink' });
   });
-  addPill(slide, 'OUTCOME: FINDINGS INCORPORATED INTO THE MVP AND CURRENT REPORTING', 2.87, 6.44, 7.58, C.navy);
-  addBrand(slide, 5, 'Technical review');
+  addPill(slide, 'SEQUENCE: TEST ANTENNA  |  SEPARATE SOURCES  |  RECONCILE BOI  |  PROCURE APPROVED METERS', 2.24, 6.44, 8.88, C.navy);
+  addBrand(slide, 6, 'Field reliability and expansion');
 }
 
-// Slide 6: 30-day path
+// Slide 7: 30-day path
 {
   const slide = pptx.addSlide();
   slide.background = { color: C.paper };
-  addTitle(slide, '30-day programme', 'Day 18 to Day 30: work continues', 'The programme remains active through 24 November 2026, with daily progress reporting and an evidence-based handover.');
+  addTitle(slide, '30-day programme', 'Day 29 to closeout: decisions are moving into controlled continuation', 'The formal 30-day programme reaches Day 30 on 24 November 2026; open field and API work continues through named follow-up actions.');
   const x0 = 0.7, y0 = 2.1, w = 11.85;
   slide.addShape(pptx.ShapeType.line, { x: x0, y: y0 + 0.39, w, h: 0, line: { color: C.line, width: 7 } });
   slide.addShape(pptx.ShapeType.line, { x: x0, y: y0 + 0.39, w: w * REPORT_DAY / TOTAL_DAYS, h: 0, line: { color: C.teal, width: 7 } });
@@ -413,29 +506,29 @@ pptx.theme = { headFontFace: 'Aptos Display', bodyFontFace: 'Aptos', lang: 'en-N
     slide.addText(`D${day}`, { x: x - 0.24, y: y0 + 0.7, w: 0.48, h: 0.17, fontFace: 'Aptos', fontSize: 7.2, bold: day === REPORT_DAY, color: day === REPORT_DAY ? C.red : C.gray, align: 'center', margin: 0 });
   });
   addPill(slide, 'TODAY', x0 + w * (REPORT_DAY - 1) / (TOTAL_DAYS - 1) - 0.48, y0 - 0.2, 0.96, C.red);
-  addCard(slide, 0.68, 3.26, 3.75, 1.6, 'Current work', 'Meter testing and connectivity monitoring continue across the remaining estate, with serial-specific evidence retained.', C.teal, 'DAYS 18-21');
-  addCard(slide, 4.58, 3.26, 3.75, 1.6, 'Next reporting period', 'Historical-data capture, customer and floor mapping, and the provider API review continue as part of the MVP programme.', C.blue, 'DAYS 22-27');
-  addCard(slide, 8.48, 3.26, 4.08, 1.6, 'Day 30 handover', 'The programme concludes with a management demonstration, evidence pack and documented continuation plan.', C.green, 'DAYS 28-30');
+  addCard(slide, 0.68, 3.26, 3.75, 1.6, 'Day 29 position', 'API service terms are defined, the antenna trial is requested, and the source-meter separation scope is arranged.', C.teal, 'CURRENT');
+  addCard(slide, 4.58, 3.26, 3.75, 1.6, 'Day 30 closeout', 'Complete the management update, evidence register and owner-based continuation plan without presenting open actions as completed.', C.blue, '24 NOV');
+  addCard(slide, 8.48, 3.26, 4.08, 1.6, 'Continuation actions', 'Run the antenna proof test, relocate/install the source meters, obtain itemised hardware pricing and progress controlled API onboarding.', C.green, 'FOLLOW-UP');
   slide.addShape(pptx.ShapeType.roundRect, { x: 0.68, y: 5.24, w: 11.88, h: 0.78, rectRadius: 0.05, fill: { color: C.navy }, line: { transparency: 100 } });
   slide.addText('Day 30 outcome', { x: 0.95, y: 5.48, w: 1.25, h: 0.22, fontFace: 'Aptos Display', fontSize: 12, bold: true, color: C.white, margin: 0 });
-  slide.addText('A demonstrated operational MVP, classified meter estate, transparent data position and documented production-integration scope.', { x: 2.25, y: 5.43, w: 9.75, h: 0.28, fontFace: 'Aptos', fontSize: 9.4, color: C.pale, margin: 0, fit: 'shrink' });
-  addPill(slide, 'DAILY UPDATES CONTINUE THROUGH COMPLETION', 4.35, 6.4, 4.55, C.teal);
-  addBrand(slide, 6, 'Delivery path');
+  slide.addText('A working operational MVP, a commercially defined vendor API service, a dedicated source-meter plan and a documented field-reliability trial.', { x: 2.25, y: 5.43, w: 9.75, h: 0.28, fontFace: 'Aptos', fontSize: 9.4, color: C.pale, margin: 0, fit: 'shrink' });
+  addPill(slide, 'FORMAL CLOSEOUT DOES NOT CLOSE THE FIELD AND PRODUCTION FOLLOW-UP REGISTER', 3.13, 6.4, 7.1, C.teal);
+  addBrand(slide, 7, 'Delivery path');
 }
 
-// Slide 7: application and commercial position
+// Slide 8: application and commercial position
 {
   const slide = pptx.addSlide();
   slide.background = { color: C.paper };
-  addTitle(slide, 'Application and commercial position', 'MVP delivered; production integration is the next phase', 'This week’s work demonstrates the operating concept and defines the scope of the production phase.');
+  addTitle(slide, 'Application and commercial position', 'MVP delivered; API service priced and field expansion defined', 'The remaining decisions concern controlled activation, itemised hardware pricing and field acceptance—not whether the operating concept works.');
   addCard(slide, 0.62, 1.88, 3.78, 2.18, '1. MVP work completed', 'The live read-only application has been developed and deployed as part of the project. It now provides management and operations visibility across meters, customers, energy, cost and floor performance.', C.teal, 'DELIVERED');
-  addCard(slide, 4.77, 1.88, 3.78, 2.18, '2. Vendor API position', 'SteamaCo provides and controls the vendor API layer. The MVP currently consumes the available read-only interfaces; production write functions remain outside the present phase.', C.blue, 'CURRENT');
-  addCard(slide, 8.92, 1.88, 3.78, 2.18, '3. Production cost position', 'Production API integration, hosting, data retention, monitoring, security, QA and support will form a separately costed implementation phase.', C.green, 'NEXT PHASE');
+  addCard(slide, 4.77, 1.88, 3.78, 2.18, '2. Vendor API position', 'SteamaCo confirmed a one-time US$3,900 fee for the complete required API service, active while MicroAccess remains on the platform.', C.blue, 'CONFIRMED');
+  addCard(slide, 8.92, 1.88, 3.78, 2.18, '3. Hardware position', 'External antennas will be tested before wider purchase. Additional bulk-meter and antenna prices are to be requested from SteamaCo.', C.green, 'QUOTATION');
   slide.addShape(pptx.ShapeType.roundRect, { x: 0.62, y: 4.44, w: 12.08, h: 1.46, rectRadius: 0.05, fill: { color: C.navy }, line: { transparency: 100 } });
   slide.addText('PROJECT COST NOTE', { x: 0.93, y: 4.75, w: 1.95, h: 0.22, fontFace: 'Aptos', fontSize: 8, bold: true, color: C.sky, charSpacing: 1.2, margin: 0 });
-  slide.addText('Development and tooling expenditure associated with the MVP will be documented separately for management and Finance consideration. No unapproved amount is included in this report.', { x: 2.86, y: 4.67, w: 9.18, h: 0.67, fontFace: 'Aptos', fontSize: 10, color: C.white, margin: 0, fit: 'shrink', valign: 'mid' });
-  addPill(slide, 'CURRENT RESULT: WORKING MVP  |  NEXT PHASE: COSTED PRODUCTION INTEGRATION', 2.9, 6.37, 7.52, C.teal);
-  addBrand(slide, 7, 'Commercial path');
+  slide.addText('The US$3,900 API charge is exact and one-time. Hardware pricing remains pending. A written commercial schedule should confirm bundled scope, support terms and any itemised API breakdown.', { x: 2.86, y: 4.67, w: 9.18, h: 0.67, fontFace: 'Aptos', fontSize: 10, color: C.white, margin: 0, fit: 'shrink', valign: 'mid' });
+  addPill(slide, 'CONFIRMED: US$3,900 API SERVICE  |  PENDING: ANTENNA AND ADDITIONAL METER QUOTATION', 2.23, 6.37, 8.85, C.teal);
+  addBrand(slide, 8, 'Commercial path');
 }
 
 function setSheetTitle(ws, title, subtitle, endCol) {
@@ -499,7 +592,7 @@ async function buildWorkbook() {
   wb.created = REPORT_DATE;
   wb.modified = REPORT_DATE;
   wb.title = 'MicroAccess Smart Metering Weekly Management Tracker';
-  wb.subject = 'Day 18 weekly management update for the 30-day programme';
+  wb.subject = 'Day 29 weekly management update for the 30-day programme';
   wb.company = 'MicroAccess';
   wb.calcProperties.fullCalcOnLoad = true;
   wb.calcProperties.forceFullCalc = true;
@@ -508,7 +601,7 @@ async function buildWorkbook() {
   {
     const ws = wb.addWorksheet('Executive Dashboard', { views: [{ showGridLines: false, state: 'frozen', ySplit: 3 }] });
     for (let i = 1; i <= 32; i++) ws.getColumn(i).width = i === 1 ? 2.5 : 4.2;
-    setSheetTitle(ws, '30-Day Meter Stabilisation & Application MVP', `Weekly management update • Day ${REPORT_DAY} • Provider snapshot ${SNAPSHOT_AT}`, 'AF');
+    setSheetTitle(ws, '30-Day Meter Stabilisation & Application MVP', `Weekly management update • Day ${REPORT_DAY} • ${REPORTING_PERIOD} • last validated provider baseline ${SNAPSHOT_AT}`, 'AF');
     const cards = [
       ['B5:F5', 'B6:F8', 'TOTAL METERS', { formula: "COUNTA('Meter Connectivity'!$B$6:$B$36)", result: KPI.totalMeters }, C.teal],
       ['H5:L5', 'H6:L8', 'FUNCTIONALLY TESTED', { formula: "COUNTIF('Meter Connectivity'!$K$6:$K$36,\"Working\")", result: KPI.functionallyTested }, C.green],
@@ -521,7 +614,7 @@ async function buildWorkbook() {
       fillMerged(ws, c[1], c[3], C.white, C.navy, 26, true);
     });
     ws.mergeCells('B10:AF10');
-    ws.getCell('B10').value = 'CONNECTION REACH • 18 OF 31 METERS HAVE REPORTED AT LEAST ONCE • 58%';
+    ws.getCell('B10').value = 'LAST VALIDATED PROVIDER BASELINE • 18 OF 31 METERS HAD REPORTED AT LEAST ONCE • 58% • 12 NOVEMBER 2026';
     ws.getCell('B10').font = { name: 'Aptos', size: 10, bold: true, color: { argb: `FF${C.navy}` } };
     for (let col = 2; col <= 32; col++) {
       const cell = ws.getCell(12, col);
@@ -529,45 +622,47 @@ async function buildWorkbook() {
       cell.border = { right: { style: 'thin', color: { argb: 'FFFFFFFF' } } };
     }
     ws.getRow(12).height = 20;
-    fillMerged(ws, 'B14:F14', '3 SEEN WITHIN 24 HOURS', C.paleBlue, C.blue, 9, true);
-    fillMerged(ws, 'H14:L14', '5 OF 5 VENDOR FIXES', C.paleGreen, C.green, 9, true);
-    fillMerged(ws, 'N14:R14', '6 OBSERVED ASSIGNMENTS', C.paleBlue, C.teal, 9, true);
-    fillMerged(ws, 'T14:X14', '33 PROVIDER CUSTOMERS', C.paleBlue, C.blue, 9, true);
-    fillMerged(ws, 'Z14:AF14', 'DAY 18 • 12 NOVEMBER 2026', C.navy, C.white, 9, true);
-    fillMerged(ws, 'B17:P17', 'ACHIEVED THIS WEEK', C.navy, C.white, 10, true, 'left');
+    fillMerged(ws, 'B14:F14', 'US$3,900 ONE-TIME API SERVICE', C.paleGreen, C.green, 9, true);
+    fillMerged(ws, 'H14:L14', '13 API OPERATIONS LIVE', C.paleBlue, C.blue, 9, true);
+    fillMerged(ws, 'N14:R14', '49 VERIFIED OPERATIONS', C.paleBlue, C.teal, 9, true);
+    fillMerged(ws, 'T14:X14', '2 ANTENNA TEST UNITS', C.paleAmber, C.amber, 9, true);
+    fillMerged(ws, 'Z14:AF14', 'DAY 29 • 23 NOVEMBER 2026', C.navy, C.white, 9, true);
+    fillMerged(ws, 'B17:P17', 'CURRENT-WEEK PROGRESS', C.navy, C.white, 10, true, 'left');
     fillMerged(ws, 'B18:P24',
-      '• Live status interpreted for all 31 meters\n• 18 meters confirmed to have connected at least once\n• Multi-page operational MVP deployed under PM2 and PostgreSQL\n• Command centre, meter, customer, exception and report pages delivered\n• Energy mix, revenue/cost and floor analytics delivered\n• Grid + generator common-incomer topology documented\n• Daystar generator-inclusive reports reviewed against Steama data',
+      '• Selected SteamaCo APIs enabled for controlled testing\n• Initial API consumption tests succeeded\n• One-time US$3,900 full API-service fee confirmed\n• Two external antennas requested for a one-to-two-week trial\n• Grid-meter relocation to the transformer/grid side arranged\n• Spare bulk meter identified for the generator line\n• BOI and supermarket expansion requirements defined',
       C.white, C.ink, 10, false, 'left');
-    fillMerged(ws, 'R17:AF17', 'WORK CONTINUING NEXT WEEK', C.teal, C.white, 10, true, 'left');
+    fillMerged(ws, 'R17:AF17', 'OPEN FOLLOW-UP ACTIONS', C.teal, C.white, 10, true, 'left');
     fillMerged(ws, 'R18:AF24',
-      '• Physical testing continues across the remaining meters\n• The 13 never-connected meters remain the next connectivity group\n• Connectivity and available interval history are being monitored\n• Customer and floor mappings continue to be reconciled\n• Provider API and commercial details will be documented for the production phase\n• Daystar and SteamaCo data comparisons continue\n• The Day 30 demonstration and evidence pack are being prepared',
+      '• Obtain a written SteamaCo commercial schedule\n• Run and document the external-antenna proof test\n• Relocate the grid meter and install the dedicated generator meter\n• Request itemised antenna and additional bulk-meter prices\n• Reconcile the existing BOI bulk-meter record before procurement\n• Continue physical testing and connectivity monitoring\n• Keep all write, credit and remote-command functions gated',
       C.white, C.ink, 10, false, 'left');
     fillMerged(ws, 'B27:H27', 'MVP STATUS', C.green, C.white, 10, true);
     fillMerged(ws, 'B28:H33', 'Working live read-only MVP\n\nSecure staff access, live provider sync, operational dashboards, meter/customer views, energy interpretation and floor analytics are deployed.', C.paleGreen, C.ink, 10, false);
     fillMerged(ws, 'J27:P27', 'DATA POSITION', C.amber, C.white, 10, true);
-    fillMerged(ws, 'J28:P33', 'Management indicator\n\nThe MVP shows the available source, connectivity and coverage position. Payment, credit and settlement functions remain outside the present phase.', C.paleAmber, C.ink, 10, false);
-    fillMerged(ws, 'R27:X27', 'PRODUCTION PHASE', C.blue, C.white, 10, true);
-    fillMerged(ws, 'R28:X33', 'Separately costed implementation\n\nThe next phase covers vendor API arrangements, integration, hosting, monitoring, security, QA and data retention.', C.paleBlue, C.ink, 10, false);
-    fillMerged(ws, 'Z27:AF27', 'MVP COST NOTE', C.teal, C.white, 10, true);
-    fillMerged(ws, 'Z28:AF33', 'Recorded separately\n\nProject development and tooling expenditure will be documented for management and Finance consideration. No unapproved value is included here.', C.paleBlue, C.ink, 10, false);
+    fillMerged(ws, 'J28:P33', 'Baseline retained\n\nThe 12 November meter snapshot remains the last validated provider baseline in this pack. No fresh connectivity count is implied.', C.paleAmber, C.ink, 10, false);
+    fillMerged(ws, 'R27:X27', 'API SERVICE', C.blue, C.white, 10, true);
+    fillMerged(ws, 'R28:X33', 'Commercially defined\n\nUS$3,900 one-time fee covers the required SteamaCo API service, maintenance and support while the service relationship remains active.', C.paleBlue, C.ink, 10, false);
+    fillMerged(ws, 'Z27:AF27', 'HARDWARE POSITION', C.teal, C.white, 10, true);
+    fillMerged(ws, 'Z28:AF33', 'Pricing pending\n\nTest two antennas before wider purchase. Obtain itemised pricing for antennas and additional bulk meters.', C.paleBlue, C.ink, 10, false);
     ws.pageSetup = { orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 1, printArea: 'A1:AF34', margins: { left: 0.25, right: 0.25, top: 0.35, bottom: 0.35, header: 0.1, footer: 0.1 } };
   }
 
   // Weekly update
   {
     const ws = wb.addWorksheet('Weekly Update', { views: [{ showGridLines: false, state: 'frozen', ySplit: 5 }] });
-    setSheetTitle(ws, 'Weekly Progress Update', 'Reporting period: 4-12 November 2026 • 30-day programme Day 18', 'H');
+    setSheetTitle(ws, 'Weekly Progress Update', `Reporting period: ${REPORTING_PERIOD} • 30-day programme Day ${REPORT_DAY}`, 'H');
     const rows = [
-      ['Reporting position', 'Day 18 of 30', 'Programme continues through 24 November 2026.'],
-      ['Meter estate', '31 total', 'Controlled estate register remains complete.'],
-      ['Functional test', '14 confirmed', 'Latest confirmed physical-test baseline; do not equate with live telemetry.'],
-      ['Connected at least once', '18 meters', 'A provider reading/last-seen timestamp has been observed.'],
-      ['Never connected', '13 meters', 'No provider reading/last-seen timestamp has been observed.'],
-      ['Current communications', '1 online; 3 seen in 24h', `Snapshot taken ${SNAPSHOT_AT}.`],
-      ['Vendor repair outcome', '5 of 5 repaired', 'Four connection faults and one firmware mismatch were functionally fixed.'],
-      ['Application MVP', 'Live and deployed', 'Secure multi-page operations, energy, revenue/cost, floor and report views.'],
-      ['Production boundary', 'Write functions outside the MVP', 'Payment, customer credit, remote commands and settlement remain outside the present phase.'],
-      ['Commercial position', 'Next phase identified', 'Production API integration, hosting, security, support and data retention will be separately costed.']
+      ['Reporting position', `Day ${REPORT_DAY} of 30`, 'Formal programme closeout is due 24 November 2026; named field and production follow-up will continue.'],
+      ['SteamaCo testing', 'Selected APIs working', 'Controlled tests show that the permitted provider APIs can be consumed by the application.'],
+      ['API commercial position', 'US$3,900 one-time', 'Full required API service remains active while MicroAccess uses SteamaCo.'],
+      ['API inventory', '49 verified operations', '1 authentication, 36 read-only, 10 operational writes and 2 financial writes.'],
+      ['Activation boundary', '13 live; writes disabled', 'Payment, credit, configuration and remote-control functions remain gated.'],
+      ['Connectivity remediation', '2 antennas requested', 'Run a one-to-two-week field trial before wider purchase.'],
+      ['Grid source metering', 'Relocation arranged', 'Move the existing meter to the transformer/grid side to isolate true grid energy.'],
+      ['Generator source metering', 'Spare bulk meter planned', 'Install the remaining spare unit on the generator line.'],
+      ['Expansion meters', 'BOI and supermarket scope', 'Reconcile the existing BOI meter record, then price approved additional bulk meters.'],
+      ['Vendor quotation', 'Pending request', 'Request itemised antenna and meter prices alongside the trial-unit request.'],
+      ['Meter testing', 'Continues', 'No fresh first-time-connection result is claimed in this update.'],
+      ['Telemetry baseline', '12 November retained', `Last validated provider snapshot remains ${SNAPSHOT_AT}.`]
     ];
     ['Area', 'Current position', 'Management interpretation'].forEach((h, i) => ws.getCell(5, i + 1).value = h);
     styleHeader(ws.getRow(5), C.teal);
@@ -575,7 +670,7 @@ async function buildWorkbook() {
       r.forEach((v, c) => ws.getCell(6 + i, c + 1).value = v);
       ws.getRow(6 + i).height = 36;
     });
-    styleBody(ws, 6, 15, 1, 3);
+    styleBody(ws, 6, 5 + rows.length, 1, 3);
     ws.getColumn(1).width = 28;
     ws.getColumn(2).width = 25;
     ws.getColumn(3).width = 78;
@@ -584,7 +679,7 @@ async function buildWorkbook() {
     ws.getCell('A18').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${C.navy}` } };
     ws.getCell('A18').font = { name: 'Aptos', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
     ws.mergeCells('A19:H24');
-    ws.getCell('A19').value = 'This week the programme delivered a working live read-only application MVP and a clearer management view of the 31-meter estate. Eighteen meters have now reached the provider at least once; at the reporting snapshot, one meter was online and three had reported within 24 hours. The application now separates these connectivity measures and presents meter, customer, energy, revenue/cost, floor and exception views. Work continues on the remaining meter tests, connectivity monitoring, historical-data capture, customer/floor reconciliation and documentation of the production integration phase.';
+    ws.getCell('A19').value = 'This reporting period converted several open questions into defined actions. SteamaCo confirmed a one-time US$3,900 fee for the complete API service required by the MicroAccess application, including provider-side API work, maintenance and support for the duration of the service relationship. Selected interfaces have already worked in controlled testing. For field reliability, two external antennas have been requested for a one-to-two-week trial. For source accuracy, the grid meter is planned for relocation to the transformer/grid side and the spare bulk meter for the generator line. Future bulk-meter procurement will consider the BOI generator/tenant position and potentially the ground-floor supermarket, subject to record reconciliation, load confirmation and itemised vendor pricing.';
     ws.getCell('A19').alignment = { vertical: 'middle', wrapText: true };
     ws.getCell('A19').font = { name: 'Aptos', size: 11, color: { argb: `FF${C.ink}` } };
     ws.getCell('A19').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${C.paleBlue}` } };
@@ -593,7 +688,7 @@ async function buildWorkbook() {
   // Meter connectivity
   {
     const ws = wb.addWorksheet('Meter Connectivity', { views: [{ showGridLines: false, state: 'frozen', ySplit: 5, xSplit: 2 }] });
-    setSheetTitle(ws, 'Meter Connectivity Snapshot', `Live read-only SteamaCo snapshot • ${SNAPSHOT_AT} • One-time reachability is not stability`, 'L');
+    setSheetTitle(ws, 'Meter Connectivity Snapshot', `Last validated read-only SteamaCo baseline • ${SNAPSHOT_AT} • Retained for comparison; not presented as a 23 November refresh`, 'L');
     const headers = ['No.', 'Meter Number', 'Meter Type', 'Model', 'Operational Role', 'Connectivity', 'Freshness', 'Last Reading At', 'Assigned Customer', 'Assigned?', 'Functional Test', 'Notes'];
     headers.forEach((h, i) => ws.getCell(5, i + 1).value = h);
     styleHeader(ws.getRow(5), C.navy);
@@ -627,7 +722,7 @@ async function buildWorkbook() {
   // Daily reporting ledger
   {
     const ws = wb.addWorksheet('Daily Report', { views: [{ showGridLines: false, state: 'frozen', ySplit: 5, xSplit: 2 }] });
-    setSheetTitle(ws, 'Smart Metering Daily Progress Ledger', 'Weekly pack preserves the confirmed Day 9 baseline and the current Day 18 management position', 'M');
+    setSheetTitle(ws, 'Smart Metering Daily Progress Ledger', 'Weekly pack preserves prior validated baselines and records the Day 29 commercial and field position separately', 'M');
     const headers = [
       'Day', 'Date', 'Reporting Status', 'Functionally Tested', 'Ever Connected', 'Never Connected',
       'Online at Snapshot', 'Seen within 24h', 'Vendor Fixes', 'Application Milestone',
@@ -641,11 +736,16 @@ async function buildWorkbook() {
         'Four connection units and one firmware unit repaired; physical testing continued',
         'Prior weekly management pack dated 3 November 2026',
         'Continue remaining tests and restore telemetry'],
-      [18, REPORT_DATE, 'Current weekly update', KPI.functionallyTested, KPI.everConnected, KPI.neverConnected, KPI.onlineNow, KPI.seenWithin24Hours, KPI.vendorRepairs,
+      [18, new Date(Date.UTC(2026, 10, 12)), 'Validated provider baseline', KPI.functionallyTested, KPI.everConnected, KPI.neverConnected, KPI.onlineNow, KPI.seenWithin24Hours, KPI.vendorRepairs,
         'Live multi-page operations MVP deployed',
         'Provider snapshot interpreted; source topology and interval-data controls documented',
         `SteamaCo live read-only snapshot at ${SNAPSHOT_AT}; application running under PM2`,
-        'Testing, connectivity monitoring, historical capture and production-scope documentation continue']
+        'Testing, connectivity monitoring, historical capture and production-scope documentation continue'],
+      [29, REPORT_DATE, 'Current weekly update', '', '', '', '', '', KPI.vendorRepairs,
+        'SteamaCo API service and field expansion scope defined',
+        'Two-antenna trial requested; grid relocation and generator-meter installation planned',
+        'US$3,900 one-time API service confirmed; no fresh provider KPI snapshot claimed',
+        'Obtain written commercial schedule, run antenna trial, separate source meters and obtain hardware pricing']
     ];
     rows.forEach((r, i) => {
       const row = 6 + i;
@@ -653,9 +753,9 @@ async function buildWorkbook() {
       ws.getCell(row, 2).numFmt = 'dd-mmm-yyyy';
       ws.getRow(row).height = 58;
     });
-    styleBody(ws, 6, 7, 1, 13);
+    styleBody(ws, 6, 5 + rows.length, 1, 13);
     [8, 16, 24, 17, 16, 17, 18, 17, 15, 42, 50, 50, 52].forEach((v, i) => ws.getColumn(i + 1).width = v);
-    ws.autoFilter = { from: 'A5', to: 'M7' };
+    ws.autoFilter = { from: 'A5', to: `M${5 + rows.length}` };
   }
 
   // SIM test pool: deliberately kept separate from installed meter assignments.
@@ -767,11 +867,11 @@ async function buildWorkbook() {
         'Tariff, source split and finance rules for the production phase',
         'Floor and tenant master-data sign-off',
         'Export, retention and management sign-off',
-        'SteamaCo write contract, sandbox, idempotency and reversal rules',
+        'SteamaCo API service agreed; sandbox, idempotency, reversal and finance controls remain',
         'Independent database, backfill and retention policy'
       ][i];
       ws.getCell(row, 4).value = production;
-      ws.getCell(row, 5).value = i === 8 ? 'Vendor API + integration + QA/support' : i === 9 ? 'Database/hosting/monitoring' : 'MVP development and productionisation';
+      ws.getCell(row, 5).value = i === 8 ? 'Included in US$3,900 vendor API service; internal controls/QA separate' : i === 9 ? 'Database/hosting/monitoring' : 'MVP development and productionisation';
       ws.getCell(row, 6).value = i < 8 ? 'MVP capability is available now.' : 'Planned for the production phase.';
       const sc = statusColor(r[1]);
       ws.getCell(row, 2).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${sc}` } };
@@ -798,31 +898,34 @@ async function buildWorkbook() {
     assuranceItems.forEach((r, i) => {
       const row = 6 + i;
       r.forEach((v, c) => ws.getCell(row, c + 1).value = v);
-      ws.getCell(row, 5).value = ['Completed in MVP', 'Completed in MVP', 'Implemented in current reporting', 'Review completed', 'Boundary documented'][i];
+      ws.getCell(row, 5).value = ['Completed in MVP', 'Completed in MVP', 'Implemented in current reporting', 'Review completed', 'Boundary documented', 'Trial requested', 'Field work planned'][i];
       ws.getCell(row, 6).value = [
         'Physical topology review and meter assignment',
         `SteamaCo snapshot at ${SNAPSHOT_AT}`,
         'Available meter history and observed communication gaps',
         'Daystar October and November reports plus SteamaCo readings',
-        'Live application mode and disabled write functions'
+        'Live application mode and disabled write functions',
+        'SteamaCo recommendation and two-unit request',
+        'Physical source-topology review and field arrangement'
       ][i];
       ws.getRow(row).height = 64;
     });
-    styleBody(ws, 6, 10, 1, 6);
+    styleBody(ws, 6, 5 + assuranceItems.length, 1, 6);
     [10, 28, 66, 60, 27, 54].forEach((v, i) => ws.getColumn(i + 1).width = v);
   }
 
   // Commercial position
   {
     const ws = wb.addWorksheet('Commercial Position', { views: [{ showGridLines: false, state: 'frozen', ySplit: 5 }] });
-    setSheetTitle(ws, 'Application MVP & Production Commercial Position', 'Current achievement and the scope expected in the next implementation phase', 'F');
+    setSheetTitle(ws, 'Application MVP & Production Commercial Position', 'Confirmed API service terms, pending hardware quotations and controlled activation requirements', 'F');
     const rows = [
       ['CP-01', 'Application MVP', 'A live read-only operations application has been developed and deployed.', 'Completed', 'Management demonstration, documentation and continued enhancement', 'Development and tooling expenditure will be documented separately'],
-      ['CP-02', 'SteamaCo API', 'The available read-only provider interfaces are integrated; SteamaCo controls the production API layer.', 'Current MVP position', 'Production write interfaces and operating terms form part of the next phase', 'Vendor commercial terms may apply'],
-      ['CP-03', 'Productionisation', 'The production scope has been defined around integration, hosting, data retention, monitoring, security, QA and support.', 'Planned', 'Separately costed production implementation', 'Internal and external implementation cost'],
-      ['CP-04', 'Source metering', 'The shared grid and generator incoming-supply position has been documented in the MVP and report.', 'Finding recorded', 'A separate source-meter design may be assessed during the production phase', 'Hardware cost only if later approved'],
-      ['CP-05', 'Daystar comparison', 'October and November Daystar reports have been reviewed against the available SteamaCo data.', 'Review completed', 'Further raw-data collaboration can be added to the production workstream', 'No amount included in this report'],
-      ['CP-06', 'Payment and credit', 'Payment and customer-credit automation remain intentionally outside the read-only MVP.', 'Outside current phase', 'Production workflow after the vendor write interface and operating rules are confirmed', 'Integration and support cost']
+      ['CP-02', 'SteamaCo API service', 'Selected APIs work in controlled testing. Full required access, provider-side API work, maintenance and support are covered while MicroAccess uses SteamaCo.', 'Commercially confirmed', 'Obtain written bundled-scope or itemised-API schedule', 'US$3,900 one-time fee'],
+      ['CP-03', 'Production activation', 'The vendor service is commercially defined, but write and financial functions remain disabled.', 'Control-gated', 'Complete sandbox, finance, security, approval, idempotency, reversal and audit acceptance', 'Internal implementation and assurance effort remains separate'],
+      ['CP-04', 'Connectivity antennas', 'Two external antennas have been requested for a one-to-two-week proof test.', 'Trial requested', 'Measure success before wider procurement', 'Unit pricing pending'],
+      ['CP-05', 'Source metering', 'The grid meter will move to the dedicated grid line and the spare bulk meter will be installed on the generator line.', 'Field work planned', 'Complete installation and validate independent readings', 'Uses existing meters; installation cost not yet stated'],
+      ['CP-06', 'Expansion meters', 'BOI generator/tenant and possible supermarket metering requirements have been identified.', 'Scope defined', 'Reconcile existing BOI record, confirm loads and approve quantities', 'Additional bulk-meter quotation pending'],
+      ['CP-07', 'Payment and credit', 'The SteamaCo service is expected to support the required APIs, but production semantics and controls are not yet accepted.', 'Disabled', 'Resolve six material vendor contract gaps before activation', 'Covered vendor service; internal controls and testing remain']
     ];
     ['ID', 'Area', 'Position Reported', 'Current Status', 'Next Phase', 'Commercial Note'].forEach((h, i) => ws.getCell(5, i + 1).value = h);
     styleHeader(ws.getRow(5), C.teal);
@@ -834,7 +937,7 @@ async function buildWorkbook() {
       ws.getCell(row, 4).font = { name: 'Aptos', size: 8, bold: true, color: { argb: 'FFFFFFFF' } };
       ws.getRow(row).height = 54;
     });
-    styleBody(ws, 6, 11, 1, 6);
+    styleBody(ws, 6, 5 + rows.length, 1, 6);
     rows.forEach((r, i) => {
       const cell = ws.getCell(6 + i, 4);
       const color = i === 0 ? C.green : i === 2 ? C.gray : C.blue;
@@ -842,6 +945,102 @@ async function buildWorkbook() {
       cell.font = { name: 'Aptos', size: 8, bold: true, color: { argb: 'FFFFFFFF' } };
     });
     [10, 28, 68, 25, 62, 48].forEach((v, i) => ws.getColumn(i + 1).width = v);
+  }
+
+  // SteamaCo API register
+  {
+    const ws = wb.addWorksheet('SteamaCo API Register', { views: [{ showGridLines: false, state: 'frozen', ySplit: 9, xSplit: 4 }] });
+    setSheetTitle(ws, 'SteamaCo API Requirement Register', '49 verified method-route operations plus six material contract gaps; the US$3,900 commercial service is broader than this internal inventory', 'G');
+    fillMerged(ws, 'A4:B4', 'COMMERCIAL TERM', C.navy, C.white, 9, true);
+    fillMerged(ws, 'C4:G4', 'US$3,900 one-time fee, active while MicroAccess uses the SteamaCo service', C.paleBlue, C.navy, 10, true, 'left');
+    fillMerged(ws, 'A5:B5', 'SERVICE COVERAGE', C.teal, C.white, 9, true);
+    fillMerged(ws, 'C5:G5', 'Required access, provider-side API creation, integration support, maintenance and technical support', C.paleGreen, C.ink, 10, false, 'left');
+    fillMerged(ws, 'A6:B6', 'CURRENT STATUS', C.blue, C.white, 9, true);
+    fillMerged(ws, 'C6:G6', '13 operations live: one authentication and 12 read-only data operations', C.paleBlue, C.ink, 10, false, 'left');
+    fillMerged(ws, 'A7:B7', 'CONTROL BOUNDARY', C.red, C.white, 9, true);
+    fillMerged(ws, 'C7:G7', 'All operational and financial writes remain disabled pending controlled acceptance', C.paleRed, C.ink, 10, false, 'left');
+    ['ID', 'Category', 'Method', 'Route', 'Status', 'Purpose', 'Management Note'].forEach((h, i) => ws.getCell(9, i + 1).value = h);
+    styleHeader(ws.getRow(9), C.navy);
+    apiOperations.forEach((op, i) => {
+      const row = 10 + i;
+      op.forEach((v, c) => ws.getCell(row, c + 1).value = v);
+      ws.getCell(row, 7).value = op[1] === 'Authentication'
+        ? 'Required for every provider session.'
+        : op[4] === 'Live'
+          ? 'Consumed by the current controlled read-only application.'
+          : op[1].includes('write')
+            ? 'Do not activate before sandbox, approval, audit and rollback gates pass.'
+            : op[4] === 'Conditional'
+              ? 'Implement only when the related business capability is approved.'
+              : 'Required for the production information model.';
+      const statusFill = op[4] === 'Live' ? C.green : op[4] === 'Disabled' ? C.red : op[4] === 'Conditional' ? C.amber : C.blue;
+      ws.getCell(row, 5).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${statusFill}` } };
+      ws.getCell(row, 5).font = { name: 'Aptos', size: 8, bold: true, color: { argb: 'FFFFFFFF' } };
+      ws.getRow(row).height = 32;
+    });
+    styleBody(ws, 10, 9 + apiOperations.length, 1, 7);
+    apiOperations.forEach((op, i) => {
+      const row = 10 + i;
+      const statusFill = op[4] === 'Live' ? C.green : op[4] === 'Disabled' ? C.red : op[4] === 'Conditional' ? C.amber : C.blue;
+      ws.getCell(row, 5).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${statusFill}` } };
+      ws.getCell(row, 5).font = { name: 'Aptos', size: 8, bold: true, color: { argb: 'FFFFFFFF' } };
+    });
+    const gapTitleRow = 11 + apiOperations.length;
+    ws.mergeCells(gapTitleRow, 1, gapTitleRow, 7);
+    ws.getCell(gapTitleRow, 1).value = 'VENDOR CONTRACT GAPS TO CLOSE BEFORE WRITE, CREDIT OR REMOTE-COMMAND ACTIVATION';
+    ws.getCell(gapTitleRow, 1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${C.red}` } };
+    ws.getCell(gapTitleRow, 1).font = { name: 'Aptos', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+    ws.getCell(gapTitleRow, 1).alignment = { vertical: 'middle', horizontal: 'left' };
+    ['ID', 'Contract Gap', 'Required Clarification'].forEach((h, i) => ws.getCell(gapTitleRow + 1, i + 1).value = h);
+    styleHeader(ws.getRow(gapTitleRow + 1), C.amber);
+    vendorContractGaps.forEach((gap, i) => {
+      const row = gapTitleRow + 2 + i;
+      gap.forEach((v, c) => ws.getCell(row, c + 1).value = v);
+      ws.getRow(row).height = 36;
+    });
+    styleBody(ws, gapTitleRow + 2, gapTitleRow + 1 + vendorContractGaps.length, 1, 3);
+    [12, 24, 12, 58, 20, 54, 62].forEach((v, i) => ws.getColumn(i + 1).width = v);
+    ws.autoFilter = { from: 'A9', to: `G${9 + apiOperations.length}` };
+    ws.pageSetup = { orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0, repeatRows: '1:9', margins: { left: 0.2, right: 0.2, top: 0.35, bottom: 0.35, header: 0.1, footer: 0.1 } };
+  }
+
+  // Metering expansion and procurement
+  {
+    const ws = wb.addWorksheet('Expansion & Procurement', { views: [{ showGridLines: false, state: 'frozen', ySplit: 5 }] });
+    setSheetTitle(ws, 'Metering Expansion & Procurement Register', 'Separates requested trials, arranged field work, potential purchases and unresolved record checks', 'G');
+    ['ID', 'Item', 'Quantity / Existing Asset', 'Status', 'Location / Use', 'Purpose', 'Next Control Action'].forEach((h, i) => ws.getCell(5, i + 1).value = h);
+    styleHeader(ws.getRow(5), C.teal);
+    expansionItems.forEach((item, i) => {
+      const row = 6 + i;
+      item.forEach((v, c) => ws.getCell(row, c + 1).value = v);
+      ws.getCell(row, 7).value = [
+        'Receive the two units, record test meters and success criteria, then review after one-to-two weeks.',
+        'Confirm safe field date, move the meter and validate that readings exclude generator supply.',
+        'Confirm spare-meter identity, install on the generator line and validate source classification.',
+        'Confirm BOI energy boundary and request the correct bulk-meter specification and price.',
+        'Resolve meter 0308000187531 physical status and purpose before authorising another BOI meter.',
+        'Confirm onboarding scope and load before including the unit in an approved purchase.',
+        'Send consolidated request for antenna and bulk-meter quantities with itemised pricing.'
+      ][i];
+      const fill = item[3] === 'Arranged' ? C.blue : item[3] === 'Requested' ? C.amber : item[3] === 'Reconciliation required' ? C.red : item[3] === 'Planned' ? C.teal : C.gray;
+      ws.getCell(row, 4).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${fill}` } };
+      ws.getCell(row, 4).font = { name: 'Aptos', size: 8, bold: true, color: { argb: 'FFFFFFFF' } };
+      ws.getRow(row).height = 54;
+    });
+    styleBody(ws, 6, 5 + expansionItems.length, 1, 7);
+    expansionItems.forEach((item, i) => {
+      const row = 6 + i;
+      const fill = item[3] === 'Arranged' ? C.blue : item[3] === 'Requested' ? C.amber : item[3] === 'Reconciliation required' ? C.red : item[3] === 'Planned' ? C.teal : C.gray;
+      ws.getCell(row, 4).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${fill}` } };
+      ws.getCell(row, 4).font = { name: 'Aptos', size: 8, bold: true, color: { argb: 'FFFFFFFF' } };
+    });
+    [11, 28, 30, 25, 42, 62, 68].forEach((v, i) => ws.getColumn(i + 1).width = v);
+    ws.autoFilter = { from: 'A5', to: `G${5 + expansionItems.length}` };
+    ws.mergeCells('A15:G18');
+    ws.getCell('A15').value = 'PROCUREMENT CONTROL\nNo additional BOI meter should be purchased until the existing BOI bulk-meter record is physically reconciled. The antenna trial should also establish evidence of effectiveness before scale procurement. Hardware cost remains pending the SteamaCo quotation.';
+    ws.getCell('A15').font = { name: 'Aptos', size: 10, bold: true, color: { argb: `FF${C.ink}` } };
+    ws.getCell('A15').alignment = { vertical: 'middle', wrapText: true };
+    ws.getCell('A15').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${C.paleAmber}` } };
   }
 
   // Read me
@@ -853,8 +1052,8 @@ async function buildWorkbook() {
       ['EVER CONNECTED', 'At least one provider last-seen/reading timestamp exists. It proves reachability at least once, not sustained service.'],
       ['ONLINE / SEEN IN 24H', 'Current provider communications evidence at the weekly snapshot. This is the closest available short-term stability indicator.'],
       ['APPLICATION MVP', 'A working deployed read-only management and operations application. It is not yet an authorised billing or settlement service.'],
-      ['PRODUCTION API', 'SteamaCo controls the vendor API layer. The application-side production integration and operations form a separate implementation phase.'],
-      ['COST TREATMENT', 'MVP development/tooling expenditure will be documented separately for management and Finance consideration.']
+      ['PRODUCTION API', 'SteamaCo confirmed a one-time US$3,900 fee for the complete required API service while MicroAccess remains on the platform. Write functions remain control-gated.'],
+      ['COST TREATMENT', 'The API-service fee is confirmed. Antenna and additional bulk-meter costs remain pending an itemised vendor quotation.']
     ];
     sections.forEach((s, i) => {
       const row = 5 + i * 2;
@@ -871,7 +1070,7 @@ async function buildWorkbook() {
       ws.getRow(row + 1).height = 20;
     });
     ws.mergeCells('A19:H23');
-    ws.getCell('A19').value = 'CONTROL BOUNDARY\nPayments, customer credit, remote meter commands, source settlement and production billing remain gated until the vendor contracts, data-quality controls, finance rules, security controls and acceptance evidence are approved.';
+    ws.getCell('A19').value = 'CONTROL BOUNDARY\nCommercial access does not equal operational authorisation. Payments, customer credit, remote meter commands, source settlement and production billing remain gated until the vendor contracts, sandbox evidence, finance rules, security controls, approvals, idempotency, reversal and acceptance evidence are complete.';
     ws.getCell('A19').font = { name: 'Aptos', size: 11, bold: true, color: { argb: `FF${C.ink}` } };
     ws.getCell('A19').alignment = { vertical: 'middle', wrapText: true };
     ws.getCell('A19').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${C.paleAmber}` } };
@@ -880,7 +1079,7 @@ async function buildWorkbook() {
     for (let c = 3; c <= 8; c++) ws.getColumn(c).width = 18;
   }
 
-  const dated = path.join(OUT_DIR, 'MicroAccess_Smart_Metering_Weekly_Management_Tracker_2026-11-12.xlsx');
+  const dated = path.join(OUT_DIR, 'MicroAccess_Smart_Metering_Weekly_Management_Tracker_2026-11-23.xlsx');
   await wb.xlsx.writeFile(dated);
   const current = path.join(OUT_DIR, 'MicroAccess_Smart_Metering_30_Day_Management_Tracker.xlsx');
   fs.copyFileSync(dated, current);
@@ -888,7 +1087,7 @@ async function buildWorkbook() {
 }
 
 async function main() {
-  const datedPptx = path.join(OUT_DIR, 'MicroAccess_Smart_Metering_Weekly_Progress_Update_2026-11-12.pptx');
+  const datedPptx = path.join(OUT_DIR, 'MicroAccess_Smart_Metering_Weekly_Progress_Update_2026-11-23.pptx');
   await pptx.writeFile({ fileName: datedPptx });
   const currentPptx = path.join(OUT_DIR, 'MicroAccess_Smart_Metering_30_Day_Executive_Plan.pptx');
   fs.copyFileSync(datedPptx, currentPptx);

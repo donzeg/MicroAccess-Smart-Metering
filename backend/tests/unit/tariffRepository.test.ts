@@ -8,7 +8,7 @@ describe('InMemoryTariffRepository', () => {
     const bootstrap = await repository.ensureBootstrap({
       scopeKey: 'na-aka-hub',
       tariffBand: 'A',
-      retailNgnPerKwh: 203,
+      retailNgnPerKwh: 209.5,
       effectiveFrom: '2025-12-31T23:00:00.000Z',
       observedAt: '2026-11-15T08:00:00.000Z'
     });
@@ -16,7 +16,7 @@ describe('InMemoryTariffRepository', () => {
     const confirmed = await repository.observeProviderTariff({
       scopeKey: 'na-aka-hub',
       tariffBand: 'A',
-      retailNgnPerKwh: 203,
+      retailNgnPerKwh: 209.5,
       providerCustomerCount: 20,
       observedAt: '2026-11-15T08:05:00.000Z'
     });
@@ -38,7 +38,7 @@ describe('InMemoryTariffRepository', () => {
     expect(changed).toMatchObject({ retailNgnPerKwh: 250, source: 'steama_observation' });
     expect(versions).toHaveLength(2);
     expect(versions[0]).toMatchObject({
-      retailNgnPerKwh: 203,
+      retailNgnPerKwh: 209.5,
       effectiveFrom: '2025-12-31T23:00:00.000Z',
       effectiveTo: '2026-12-01T00:00:00.000Z'
     });

@@ -210,22 +210,38 @@ Provider credit does not create a second cash receipt.
 
 ## 8. SteamaCo credit submission
 
-The live provider schema supports a `PAY` transaction category, but its
-economic and idempotency semantics remain unconfirmed.
+The SteamaCo payment guide confirms that forwarding a positive currency amount
+with category `PAY` to a customer's transactions collection updates that
+consumer's balance. It defines the customer ID, two-decimal payment amount,
+`PAY` category, optional reference and successful `201` transaction response.
+The Customer Transactions documentation states that SteamaCo does not validate
+reference uniqueness for direct API integrations.
 
 Before enabling:
 
-1. obtain a sandbox;
-2. agree amount/unit/sign semantics;
-3. agree a stable reference/idempotency contract;
-4. test duplicate submission;
-5. test timeout after provider commit;
-6. test validation rejection;
-7. test reversal and STS behavior;
-8. confirm reconciliation lookup.
+1. implement an immutable MSM payment reference and local uniqueness;
+2. post the documented `amount`, `category: PAY` and `reference` body;
+3. test duplicate submission;
+4. test or simulate timeout after provider commit;
+5. test validation rejection;
+6. test reversal and, when applicable, STS behavior;
+7. confirm reconciliation lookup by provider ID, customer and reference;
+8. verify the expected customer-balance and meter/control-mode outcome on a
+   named test account.
 
-The current backend request using `payment_method` and `description` must not be
-used as the production contract.
+The backend provider adapter now uses the documented `amount`, `category: PAY`
+and `reference` fields. Provider posting remains disabled in the current
+read-only runtime. A non-executable preparation endpoint validates the named
+test customer, current balance baseline, low-value amount, test reference and
+approval reference before any separately authorized implementation can be
+considered.
+
+A failed purchase is not automatically reconciled. MSM now requires an
+authoritative provider transaction/reference, observed time, evidence source
+and note before it can move to `reconciled`.
+
+The full evidence reconciliation is maintained in
+[SteamaCo Payment and Credit Integration Contract](../vendor/steama/PAYMENT_AND_CREDIT_CONTRACT.md).
 
 ## 9. Idempotency
 
@@ -245,8 +261,10 @@ Unique economic keys:
 MSM shall send a stable reference using the vendor-confirmed mechanism. A
 generated technical retry ID must not replace the economic reference.
 
-If the provider cannot guarantee idempotency, automatic retry after an
-ambiguous timeout is prohibited. The item moves to reconciliation.
+SteamaCo documents that it does not validate reference uniqueness for direct
+API integrations. Automatic retry after an ambiguous timeout is therefore
+prohibited. The item moves to reconciliation unless a provider lookup proves
+that the original request was not committed.
 
 ## 10. Refunds and reversals
 

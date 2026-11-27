@@ -48,6 +48,14 @@ const MIGRATIONS: MigrationDefinition[] = [
   {
     id: '0008_tariff_versions',
     fileName: 'tariff_versions.postgres.ddl'
+  },
+  {
+    id: '0009_aedc_bills',
+    fileName: 'aedc_bills.postgres.ddl'
+  },
+  {
+    id: '0010_tariff_209_50_correction',
+    fileName: 'tariff_209_50_correction.postgres.ddl'
   }
 ];
 

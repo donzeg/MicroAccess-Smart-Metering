@@ -108,8 +108,8 @@ export class SteamaProviderClient implements CreditProvider {
       const endpoint = `${this.normalizeBaseUrl()}/customers/${encodeURIComponent(request.customerId)}/transactions/`;
       const body = {
         amount: request.amount.toFixed(2),
-        payment_method: 'mobile_money',
-        description: 'Unit purchase via MSM backend'
+        category: 'PAY',
+        reference: request.idempotencyKey
       };
 
       const response = await fetch(endpoint, {
@@ -129,7 +129,7 @@ export class SteamaProviderClient implements CreditProvider {
         return {
           providerReference: `prov-${randomUUID()}`,
           status: 'failed',
-          reason: `http_${response.status}:${this.extractMessage(payload)}`
+          reason: `${response.status >= 500 ? 'credit_uncertain' : 'credit_rejected'}:http_${response.status}:${this.extractMessage(payload)}`
         };
       }
 
@@ -142,7 +142,7 @@ export class SteamaProviderClient implements CreditProvider {
       return {
         providerReference: `prov-${randomUUID()}`,
         status: 'failed',
-        reason: error instanceof Error ? error.message : 'provider_unreachable'
+        reason: `credit_uncertain:${error instanceof Error ? error.message : 'provider_unreachable'}`
       };
     }
   }

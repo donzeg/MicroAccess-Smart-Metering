@@ -323,9 +323,9 @@ describe('SteamaOperationsService', () => {
             id: 10,
             first_name: '5th Floor -01',
             last_name: 'MicroAccess Corporate Office',
-            account_balance: 211025.37,
+            account_balance: 217781.54,
             energy_balance: 0,
-            energy_price: 203,
+            energy_price: 209.5,
             service_based_tariff: 'A'
           }]
         });
@@ -338,17 +338,17 @@ describe('SteamaOperationsService', () => {
       { request },
       60_000,
       {
-        retailTariffNgnPerKwh: 203,
+        retailTariffNgnPerKwh: 209.5,
         tariffEffectiveFrom: '2025-12-31T23:00:00.000Z'
       }
     ).getOverview();
 
     expect(overview.customers[0]).toMatchObject({
-      accountBalance: 211025.37,
+      accountBalance: 217781.54,
       providerEnergyBalanceKwh: 0,
       energyBalanceKwh: 1039.53,
       energyBalanceSource: 'derived_from_monetary_balance',
-      energyBalanceRateNgnPerKwh: 203,
+      energyBalanceRateNgnPerKwh: 209.5,
       tariffMismatch: false
     });
   });
@@ -362,7 +362,7 @@ describe('SteamaOperationsService', () => {
       await tariffRepository.ensureBootstrap({
         scopeKey: 'na-aka-hub',
         tariffBand: 'A',
-        retailNgnPerKwh: 203,
+        retailNgnPerKwh: 209.5,
         effectiveFrom: '2026-11-12T00:00:00.000Z',
         observedAt: '2026-11-12T00:00:00.000Z'
       });
@@ -405,8 +405,8 @@ describe('SteamaOperationsService', () => {
 
       expect(result.summary).toMatchObject({
         totalKwh: 20,
-        accruedEnergyRevenueNgn: 4530,
-        solarAccruedRevenueNgn: 4530
+        accruedEnergyRevenueNgn: 4595,
+        solarAccruedRevenueNgn: 4595
       });
       expect(result.tariff).toMatchObject({
         retailNgnPerKwh: 250,
@@ -654,7 +654,7 @@ describe('SteamaOperationsService', () => {
             return Promise.resolve({
               count: 2,
               results: [
-                { id: 10, timestamp: '2026-11-12T08:03:00Z', category: 'UCH', amount: -20300, customer_id: 30 },
+                { id: 10, timestamp: '2026-11-12T08:03:00Z', category: 'UCH', amount: -20950, customer_id: 30 },
                 { id: 11, timestamp: '2026-11-12T08:04:00Z', category: 'UCH', amount: -500, customer_id: 10 }
               ]
             });
@@ -669,25 +669,25 @@ describe('SteamaOperationsService', () => {
       const result = await new SteamaOperationsService(
         { request },
         60_000,
-        { retailTariffNgnPerKwh: 203 }
+        { retailTariffNgnPerKwh: 209.5 }
       ).getRevenueAnalysis('hourly');
 
       expect(result.summary).toMatchObject({
-        customerUsageChargeNgn: 20300,
+        customerUsageChargeNgn: 20950,
         usageChargeTransactions: 1,
         recordedPaymentNgn: null,
         paymentTransactions: 0,
         collectionsAvailable: false,
-        energyValueNgn: 20300,
-        accruedEnergyRevenueNgn: 20300,
-        solarAccruedRevenueNgn: 18270,
-        sharedSupplyAccruedRevenueNgn: 2030,
+        energyValueNgn: 20950,
+        accruedEnergyRevenueNgn: 20950,
+        solarAccruedRevenueNgn: 18855,
+        sharedSupplyAccruedRevenueNgn: 2095,
         generatorAccruedRevenueNgn: 0,
-        solarAttributedChargeNgn: 18270,
-        gridAttributedChargeNgn: 2030,
+        solarAttributedChargeNgn: 18855,
+        gridAttributedChargeNgn: 2095,
         generatorAttributedChargeNgn: 0,
-        solarEnergyValueNgn: 18270,
-        gridEnergyValueNgn: 2030
+        solarEnergyValueNgn: 18855,
+        gridEnergyValueNgn: 2095
       });
       expect(result.sourceTopology).toEqual({
         gridSourceIncludesGenerator: true,
@@ -802,7 +802,7 @@ describe('SteamaOperationsService', () => {
         { request },
         60_000,
         {
-          retailTariffNgnPerKwh: 203,
+          retailTariffNgnPerKwh: 209.5,
           meterArchiveRepository: archive,
           meterRegisterBaselines: [
             { meterNumber: '0308000187515', readingKwh: 0, effectiveAt: '2025-12-31T23:00:00.000Z' },
@@ -825,9 +825,9 @@ describe('SteamaOperationsService', () => {
         solarKwh: 31_881,
         gridKwh: 17_969,
         totalKwh: 49_850,
-        accruedEnergyRevenueNgn: 10_119_550,
-        solarAccruedRevenueNgn: 6_471_843,
-        sharedSupplyAccruedRevenueNgn: 3_647_707
+        accruedEnergyRevenueNgn: 10_443_575,
+        solarAccruedRevenueNgn: 6_679_069.5,
+        sharedSupplyAccruedRevenueNgn: 3_764_505.5
       });
     } finally {
       vi.useRealTimers();
@@ -874,7 +874,7 @@ describe('SteamaOperationsService', () => {
       const result = await new SteamaOperationsService(
         { request },
         60_000,
-        { retailTariffNgnPerKwh: 203 }
+        { retailTariffNgnPerKwh: 209.5 }
       ).getFloorAnalysis('hourly');
 
       expect(result.summary).toMatchObject({
@@ -885,7 +885,7 @@ describe('SteamaOperationsService', () => {
         reportingPositions: 2,
         totalMeters: 2,
         totalUsageKwh: 13,
-        estimatedValueNgn: 2639,
+        estimatedValueNgn: 2723.5,
         observedIntervals: 2,
         expectedIntervals: 48
       });
@@ -949,7 +949,7 @@ describe('SteamaOperationsService', () => {
               id: 1638023,
               first_name: '5th Floor -01',
               last_name: 'MicroAccess Corporate Office',
-              energy_price: 203,
+              energy_price: 209.5,
               service_based_tariff: 'A'
             }]
           });
@@ -962,7 +962,7 @@ describe('SteamaOperationsService', () => {
         { request },
         60_000,
         {
-          retailTariffNgnPerKwh: 203,
+          retailTariffNgnPerKwh: 209.5,
           tariffEffectiveFrom: '2025-12-31T23:00:00.000Z',
           commissioningEpochAt: '2025-12-31T23:00:00.000Z',
           meterArchiveRepository: archive
@@ -972,7 +972,7 @@ describe('SteamaOperationsService', () => {
       expect(result.summary).toMatchObject({
         totalUsageKwh: 1_745.95,
         registerRecoveredKwh: 1_701.29,
-        estimatedValueNgn: 354_427.85
+        estimatedValueNgn: 365_776.53
       });
       expect(result.floors.find((floor) => floor.key === 'fifth-floor')).toMatchObject({
         usageKwh: 1_745.95,
@@ -1030,7 +1030,7 @@ describe('SteamaOperationsService', () => {
               id: 1638023,
               first_name: '5th Floor -01',
               last_name: 'MicroAccess Corporate Office',
-              energy_price: 203,
+              energy_price: 209.5,
               service_based_tariff: 'A'
             }]
           });
@@ -1043,7 +1043,7 @@ describe('SteamaOperationsService', () => {
         { request },
         60_000,
         {
-          retailTariffNgnPerKwh: 203,
+          retailTariffNgnPerKwh: 209.5,
           tariffEffectiveFrom: '2025-12-31T23:00:00.000Z',
           commissioningEpochAt: '2025-12-31T23:00:00.000Z',
           meterArchiveRepository: archive
@@ -1057,14 +1057,14 @@ describe('SteamaOperationsService', () => {
         recordedUsageKwh: 44.66,
         registerRecoveredKwh: 1_701.29,
         totalUsageKwh: 1_745.95,
-        estimatedValueNgn: 354_427.85,
+        estimatedValueNgn: 365_776.53,
         recoveryEvents: 1
       });
       expect(result.rows[0]).toMatchObject({
         meterNumber: '0179250930429',
         operationalRole: 'customer_load',
         usageKwh: 1_745.95,
-        estimatedValueNgn: 354_427.85
+        estimatedValueNgn: 365_776.53
       });
     } finally {
       vi.useRealTimers();

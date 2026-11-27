@@ -1,6 +1,6 @@
 import { redirect } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
-import { loadRevenueAnalysis } from '#lib/server/msmApi.js';
+import { loadLatestAedcBill, loadRevenueAnalysis } from '#lib/server/msmApi.js';
 import { clearManagementSession } from '#lib/server/session.js';
 import type { EnergyMixPeriod } from '#lib/types.js';
 
@@ -78,8 +78,11 @@ export const load: PageServerLoad = async ({ cookies, fetch, url }) => {
 			: 'daily'
 		: resolvedPreset?.period ?? 'hourly';
 	const analysisRange = customRange ?? resolvedPreset?.range;
-	const result = await loadRevenueAnalysis(fetch, token, period, url.searchParams.get('refresh') === 'true', analysisRange);
-	if (result.status === 401) {
+	const [result, aedcBillResult] = await Promise.all([
+		loadRevenueAnalysis(fetch, token, period, url.searchParams.get('refresh') === 'true', analysisRange),
+		loadLatestAedcBill(fetch, token)
+	]);
+	if (result.status === 401 || aedcBillResult.status === 401) {
 		clearManagementSession(cookies, url.protocol);
 		redirect(303, '/login');
 	}
@@ -92,6 +95,8 @@ export const load: PageServerLoad = async ({ cookies, fetch, url }) => {
 		groupingLabel: resolvedPreset?.groupingLabel ?? period,
 		customRange: customRange ?? null,
 		today,
+		latestAedcBill: aedcBillResult.data?.bill ?? null,
+		aedcBillError: aedcBillResult.error,
 		error: result.error
 	};
 };

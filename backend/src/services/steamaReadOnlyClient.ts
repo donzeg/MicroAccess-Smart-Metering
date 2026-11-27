@@ -90,7 +90,8 @@ export class SteamaReadOnlyClient {
     method: SteamaReadOnlyMethod,
     url: URL,
     requestPath: string,
-    mayRefreshToken: boolean
+    mayRefreshToken: boolean,
+    rateLimitRetries = 2
   ): Promise<T> {
     const token = await this.getToken();
     await this.throttle.waitTurn();
@@ -112,7 +113,17 @@ export class SteamaReadOnlyClient {
 
     if (response.status === 401 && mayRefreshToken) {
       this.cachedToken = null;
-      return this.performAuthorizedRequest<T>(method, url, requestPath, false);
+      return this.performAuthorizedRequest<T>(method, url, requestPath, false, rateLimitRetries);
+    }
+
+    if (response.status === 429 && rateLimitRetries > 0) {
+      const retryAfterSeconds = Number(response.headers.get('retry-after'));
+      const retryNumber = 3 - rateLimitRetries;
+      const delayMs = Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0
+        ? Math.min(5_000, retryAfterSeconds * 1_000)
+        : 500 * Math.pow(2, retryNumber - 1);
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      return this.performAuthorizedRequest<T>(method, url, requestPath, mayRefreshToken, rateLimitRetries - 1);
     }
 
     if (!response.ok) {
