@@ -1,14 +1,16 @@
 <script lang="ts">
 	import { RefreshCw } from '@lucide/svelte';
 	import NotificationBell from '#lib/components/NotificationBell.svelte';
-	let { eyebrow, title, description, refreshHref = null }: { eyebrow: string; title: string; description: string; refreshHref?: string | null } = $props();
+	let { eyebrow, title, description, refreshHref = null, refreshReload }: {
+		eyebrow: string; title: string; description: string; refreshHref?: string | null; refreshReload?: boolean;
+	} = $props();
 </script>
 
 <header>
 	<div><p>{eyebrow}</p><h1>{title}</h1><span>{description}</span></div>
 	<div class="actions">
 		<NotificationBell />
-		{#if refreshHref}<a href={refreshHref}><RefreshCw size={16} />Refresh live data</a>{/if}
+		{#if refreshHref}<a href={refreshHref} data-sveltekit-reload={refreshReload ? '' : undefined}><RefreshCw size={16} />Refresh live data</a>{/if}
 	</div>
 </header>
 

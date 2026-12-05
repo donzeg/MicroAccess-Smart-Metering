@@ -42,6 +42,36 @@ const toBoolean = (value: string | undefined, fallback: boolean): boolean => {
   return fallback;
 };
 
+const prepaidLiveApproval = () => {
+  if (!toBoolean(process.env.MSM_PREPAID_LIVE_ENABLED, false)) return null;
+  const reference = process.env.MSM_PREPAID_LIVE_APPROVAL_REFERENCE?.trim();
+  const amount = process.env.MSM_PREPAID_LIVE_AMOUNT_NGN?.trim();
+  if (!reference || !amount || !/^\d{1,7}(?:\.\d{1,2})?$/.test(amount)) return null;
+  const amountKobo = Math.round(Number(amount) * 100);
+  return amountKobo > 0 ? { reference, amountKobo } : null;
+};
+
+const relocatedGenerator = () => {
+  const meterNumber = process.env.MSM_RELOCATED_GENERATOR_METER?.trim();
+  const effectiveFrom = process.env.MSM_RELOCATED_GENERATOR_EFFECTIVE_FROM?.trim();
+  if (!meterNumber && !effectiveFrom) return null;
+  if (!meterNumber || !effectiveFrom || !/(Z|[+-]\d{2}:\d{2})$/i.test(effectiveFrom) ||
+    !Number.isFinite(Date.parse(effectiveFrom))) {
+    throw new Error('Configure the relocated generator meter number and its effective timestamp with a time zone.');
+  }
+  return { meterNumber, effectiveFrom: new Date(effectiveFrom).toISOString() };
+};
+
+const dedicatedGridFrom = (): string | null => {
+  const value = process.env.MSM_DEDICATED_GRID_FROM?.trim();
+  if (!value) return null;
+  if (!/(Z|[+-]\d{2}:\d{2})$/i.test(value) || !Number.isFinite(Date.parse(value)) ||
+    Date.parse(value) % 3_600_000 !== 0) {
+    throw new Error('MSM_DEDICATED_GRID_FROM must identify a completed-hour boundary with a time zone.');
+  }
+  return new Date(value).toISOString();
+};
+
 const toMeterRegisterBaselines = (value: string | undefined): Array<{
   providerId?: string;
   meterNumber?: string;
@@ -78,6 +108,31 @@ const toMeterRegisterBaselines = (value: string | undefined): Array<{
   }
 };
 
+const sourceReadingCadences = (): { meterNumber: string; minutes: number; from: string; to?: string }[] => {
+  const input = process.env.MSM_SOURCE_READING_CADENCES_JSON?.trim();
+  if (!input) return [];
+  const cadences: { meterNumber: string; minutes: number; from: string; to?: string }[] = [];
+  try {
+    const values: unknown = JSON.parse(input);
+    if (!Array.isArray(values)) throw new Error();
+    for (const { meterNumber, minutes, from, to } of values) {
+      const start = Date.parse(from);
+      const stop = to === undefined ? Infinity : Date.parse(to);
+      if (typeof meterNumber !== 'string' || !/^\d{4,32}$/.test(meterNumber) ||
+          !Number.isInteger(minutes) || minutes < 1 || minutes >= 60 || 60 % minutes !== 0 ||
+          !Number.isFinite(start) || start % 3_600_000 !== 0 || stop <= start ||
+          (to !== undefined && (!Number.isFinite(stop) || stop % 3_600_000 !== 0)) ||
+          cadences.some(previous => previous.meterNumber === meterNumber &&
+            Date.parse(previous.from) < stop && (!previous.to || Date.parse(previous.to) > start))) throw new Error();
+      cadences.push({ meterNumber, minutes, from: new Date(start).toISOString(),
+        ...(to === undefined ? {} : { to: new Date(stop).toISOString() }) });
+    }
+    return cadences;
+  } catch {
+    throw new Error('MSM_SOURCE_READING_CADENCES_JSON requires non-overlapping meter schedules on hour boundaries.');
+  }
+};
+
 export const env = {
   nodeEnv: process.env.NODE_ENV ?? 'development',
   operationMode:
@@ -102,11 +157,14 @@ export const env = {
   retailTariffBand: process.env.MSM_RETAIL_TARIFF_BAND?.trim() || 'A',
   retailTariffEffectiveFrom: process.env.MSM_RETAIL_TARIFF_EFFECTIVE_FROM?.trim() || null,
   gridSourceIncludesGenerator: toBoolean(process.env.MSM_GRID_SOURCE_INCLUDES_GENERATOR, true),
+  dedicatedGridFrom: dedicatedGridFrom(),
+  relocatedGenerator: relocatedGenerator(),
   commissioningEpochAt: toIsoDate(
     process.env.MSM_COMMISSIONING_EPOCH_AT,
     '2025-12-31T23:00:00.000Z'
   ),
   meterRegisterBaselines: toMeterRegisterBaselines(process.env.MSM_METER_REGISTER_BASELINES_JSON),
+  sourceReadingCadences: sourceReadingCadences(),
   steamaEnabled: toBoolean(process.env.STEAMA_ENABLED, false),
   steamaBaseUrl: process.env.STEAMA_BASE_URL ?? 'https://api.steama.co',
   steamaTokenPath: process.env.STEAMA_TOKEN_PATH ?? '/get-token/',
@@ -116,6 +174,9 @@ export const env = {
   storageMode: process.env.STORAGE_MODE ?? 'in_memory',
   databaseUrl: process.env.DATABASE_URL ?? '',
   meterArchiveSyncEnabled: toBoolean(process.env.METER_ARCHIVE_SYNC_ENABLED, true),
+  prepaidTestCustomerId: process.env.MSM_PREPAID_TEST_CUSTOMER_ID?.trim() ?? '',
+  prepaidTestMeterNumber: process.env.MSM_PREPAID_TEST_METER_NUMBER?.trim() ?? '',
+  prepaidLiveApproval: prepaidLiveApproval(),
   meterArchiveSyncIntervalMs: toNumber(process.env.METER_ARCHIVE_SYNC_INTERVAL_MS, 900000),
   meterArchiveSyncMaxIntervalMs: toNumber(process.env.METER_ARCHIVE_SYNC_MAX_INTERVAL_MS, 3600000),
   meterArchiveInitialBackfillDays: toNumber(process.env.METER_ARCHIVE_INITIAL_BACKFILL_DAYS, 3650),

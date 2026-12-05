@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { isPrepaidTestReference } from '../utils/prepaidReference.js';
 
 import type { SteamaReadOnlyRequest } from './steamaReadOnlyClient.js';
+import { SteamaReadOnlyError } from './steamaReadOnlyClient.js';
 import { InMemoryFloorTenancyRepository } from '../repositories/inMemoryFloorTenancyRepository.js';
 import { InMemoryTariffRepository } from '../repositories/inMemoryTariffRepository.js';
 import type { FloorTenancyRepository } from '../repositories/interfaces.js';
@@ -55,7 +57,8 @@ import type {
   SteamaOperationsOverview,
   SteamaRevenueAnalysis,
   SteamaRevenueBucket,
-  SteamaSourceTopology
+  SteamaSourceTopology,
+  SteamaSourcePower
 } from '../types/steamaOperations.js';
 
 export interface SteamaReadOnlyRequester {
@@ -98,12 +101,15 @@ export interface SteamaOperationsOptions {
   tariffEffectiveFrom?: string | null;
   tariffRepository?: TariffRepository;
   gridSourceIncludesGenerator?: boolean;
+  dedicatedGridFrom?: string | null;
+  relocatedGenerator?: { meterNumber: string; effectiveFrom: string } | null;
   floorTenancyRepository?: FloorTenancyRepository;
   meterArchiveRepository?: MeterArchiveRepository;
   meterArchiveSyncEnabled?: boolean;
   meterArchiveInitialBackfillDays?: number;
   commissioningEpochAt?: string | null;
   meterRegisterBaselines?: MeterRegisterBaseline[];
+  sourceReadingCadences?: { meterNumber: string; minutes: number; from: string; to?: string }[];
 }
 
 interface DirectiveReading {
@@ -134,6 +140,7 @@ const LAGOS_UTC_OFFSET_MS = HOUR_MS;
 const SOLAR_TARGET_MINIMUM = 90;
 const SOLAR_TARGET_MAXIMUM = 95;
 const DIRECTIVE_PAGE_SIZE = 250;
+const OVERVIEW_SNAPSHOT_KEY = 'overview-v2';
 const ENERGY_MIX_CACHE_TTL_MS = 10 * 60_000;
 const TARIFF_SCOPE_KEY = 'na-aka-hub';
 
@@ -399,7 +406,7 @@ const classifyRole = (
 
   if (searchable.includes('solar')) return { operationalRole: 'solar_source', roleEvidence: 'provider_label' };
   if (searchable.includes('grid')) return { operationalRole: 'grid_source', roleEvidence: 'provider_label' };
-  if (searchable.includes('generator') || searchable.includes('genset')) {
+  if (searchable.includes('generator') || searchable.includes('genset') || /\bgen\s+(?:bulk|meter)\b/.test(searchable)) {
     return { operationalRole: 'generator_source', roleEvidence: 'provider_label' };
   }
   if (searchable.includes('bulk') || searchable.includes('distribution')) {
@@ -1088,6 +1095,8 @@ const buildExceptions = (meters: SteamaMeterSummary[], customers: SteamaCustomer
 export class SteamaOperationsService {
   private cachedOverview: CachedOverview | null = null;
   private cachedReadingWindow: CachedReadingWindow | null = null;
+  private cachedSourcePower: { value: SteamaSourcePower; expiresAt: number } | null = null;
+  private readonly sourceReadingCadences: NonNullable<SteamaOperationsOptions['sourceReadingCadences']>;
   private readonly cachedEnergyMix = new Map<string, CachedEnergyMix>();
   private readonly cachedRevenueAnalysis = new Map<string, CachedRevenueAnalysis>();
   private readonly cachedFloorAnalysis = new Map<string, CachedFloorAnalysis>();
@@ -1096,7 +1105,8 @@ export class SteamaOperationsService {
   private readonly configuredRetailTariffBand: string;
   private readonly tariffEffectiveFrom: string | null;
   private readonly tariffRepository: TariffRepository;
-  private readonly gridSourceIncludesGenerator: boolean;
+  private readonly dedicatedGridFromMs: number;
+  private readonly relocatedGenerator: SteamaOperationsOptions['relocatedGenerator'];
   private readonly floorTenancyRepository: FloorTenancyRepository;
   private readonly meterArchiveRepository: MeterArchiveRepository | null;
   private readonly meterArchiveSyncEnabled: boolean;
@@ -1113,13 +1123,17 @@ export class SteamaOperationsService {
     this.configuredRetailTariffBand = options.retailTariffBand ?? 'A';
     this.tariffEffectiveFrom = options.tariffEffectiveFrom ?? null;
     this.tariffRepository = options.tariffRepository ?? new InMemoryTariffRepository();
-    this.gridSourceIncludesGenerator = options.gridSourceIncludesGenerator ?? true;
+    this.dedicatedGridFromMs = options.dedicatedGridFrom
+      ? Date.parse(options.dedicatedGridFrom)
+      : (options.gridSourceIncludesGenerator ?? true) ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY;
+    this.relocatedGenerator = options.relocatedGenerator ?? null;
     this.floorTenancyRepository = options.floorTenancyRepository ?? new InMemoryFloorTenancyRepository();
     this.meterArchiveRepository = options.meterArchiveRepository ?? null;
     this.meterArchiveSyncEnabled = options.meterArchiveSyncEnabled ?? false;
     this.meterArchiveInitialBackfillDays = options.meterArchiveInitialBackfillDays ?? 3650;
     this.commissioningEpochAt = options.commissioningEpochAt ?? null;
     this.meterRegisterBaselines = options.meterRegisterBaselines ?? [];
+    this.sourceReadingCadences = options.sourceReadingCadences ?? [];
   }
 
   private async synchronizeTariff(
@@ -1241,21 +1255,43 @@ export class SteamaOperationsService {
     );
   }
 
-  private sourceTopology(generatorConfigured: boolean): SteamaSourceTopology {
-    const gridSourceIncludesGenerator = this.gridSourceIncludesGenerator && !generatorConfigured;
+  private generatorAssignmentStart(meterNumber: string): number {
+    if (this.relocatedGenerator &&
+      canonicalMeterNumber(meterNumber) === canonicalMeterNumber(this.relocatedGenerator.meterNumber)) {
+      return Date.parse(this.relocatedGenerator.effectiveFrom);
+    }
+    return Number.NEGATIVE_INFINITY;
+  }
+
+  private sourceTopology(generatorMeters: SteamaMeterSummary[], from: number, to: number): SteamaSourceTopology {
+    const gridSourceIncludesGenerator = from < this.dedicatedGridFromMs && to <= this.dedicatedGridFromMs;
+    const includesSharedHistory = from < this.dedicatedGridFromMs;
+    const generatorSeparatelyMetered = !gridSourceIncludesGenerator && generatorMeters.length > 0;
+    const reporting = generatorMeters.some((meter) => meter.lastReadingAt &&
+      Date.parse(meter.lastReadingAt) >= this.generatorAssignmentStart(meter.meterNumber));
     return {
       gridSourceIncludesGenerator,
-      generatorSeparatelyMetered: generatorConfigured,
-      sharedSupplyLabel: gridSourceIncludesGenerator ? 'AEDC / generator supply' : 'AEDC grid',
-      state: generatorConfigured
+      generatorSeparatelyMetered,
+      generatorMeterStatus: reporting ? 'reporting' : generatorMeters.length ? 'awaiting_first_reading' : 'unconfigured',
+      sharedSupplyLabel: gridSourceIncludesGenerator ? 'AEDC / generator supply'
+        : includesSharedHistory ? 'Conventional supply' : 'AEDC grid',
+      state: generatorSeparatelyMetered
         ? 'separate_aedc_and_generator_meters'
         : gridSourceIncludesGenerator
           ? 'shared_aedc_generator_meter'
           : 'aedc_only',
-      externalAedcReconciliation: gridSourceIncludesGenerator
+      externalAedcReconciliation: includesSharedHistory
         ? 'unavailable_while_shared'
         : 'ready_for_md_meter_comparison'
     };
+  }
+
+  private sourceSnapshotVersion(): string {
+    const version = [this.dedicatedGridFromMs, this.relocatedGenerator?.meterNumber,
+      this.relocatedGenerator?.effectiveFrom].join(':');
+    return this.sourceReadingCadences.length
+      ? version + ':' + JSON.stringify(this.sourceReadingCadences)
+      : version;
   }
 
   async synchronizeArchive(): Promise<MeterArchiveSyncCounts> {
@@ -1403,20 +1439,20 @@ export class SteamaOperationsService {
     }
 
     if (!forceRefresh) {
-      const retained = await this.getRetainedSnapshot<SteamaOperationsOverview>('overview');
+      const retained = await this.getRetainedSnapshot<SteamaOperationsOverview>(OVERVIEW_SNAPSHOT_KEY);
       if (retained) {
         this.cachedOverview = {
           value: retained.value,
           expiresAt: new Date(retained.retrievedAt).getTime() + this.cacheTtlMs
         };
         if (this.snapshotIsStale(retained.retrievedAt, this.cacheTtlMs)) {
-          this.refreshInBackground('overview', () => this.buildOverview(true));
+          this.refreshInBackground(OVERVIEW_SNAPSHOT_KEY, () => this.buildOverview(true));
         }
         return this.asCached(retained.value);
       }
     }
 
-    return this.runSingleFlight('overview', () => this.buildOverview(forceRefresh));
+    return this.runSingleFlight(OVERVIEW_SNAPSHOT_KEY, () => this.buildOverview(forceRefresh));
   }
 
   private async buildOverview(forceRefresh = false): Promise<SteamaOperationsOverview> {
@@ -1516,7 +1552,7 @@ export class SteamaOperationsService {
     };
 
     this.cachedOverview = { value: overview, expiresAt: now + this.cacheTtlMs };
-    await this.retainSnapshot('overview', overview, retrievedAt);
+    await this.retainSnapshot(OVERVIEW_SNAPSHOT_KEY, overview, retrievedAt);
     return overview;
   }
 
@@ -1554,17 +1590,19 @@ export class SteamaOperationsService {
     let unavailableMeterCount = 0;
 
     const buildRow = async (meter: SteamaMeterSummary): Promise<SteamaMeterUsageReportRow> => {
+      const assignedFrom = this.generatorAssignmentStart(meter.meterNumber);
       const [usage, history] = await Promise.all([
         this.getAuthoritativeMeterUsage(meter, range.start, range.end, forceRefresh),
         this.getMeterHistory(meter.providerId, false)
       ]);
-      const rangeReadings = history.readings
+      const assignedReadings = history.readings.filter((reading) => Date.parse(reading.timestamp) >= assignedFrom);
+      const rangeReadings = assignedReadings
         .filter((reading) => {
           const timestamp = new Date(reading.timestamp).getTime();
           return Number.isFinite(timestamp) && timestamp >= range.start && timestamp < range.end;
         })
         .sort((left, right) => left.timestamp.localeCompare(right.timestamp));
-      const predecessor = history.readings
+      const predecessor = assignedReadings
         .filter((reading) => {
           const timestamp = new Date(reading.timestamp).getTime();
           return Number.isFinite(timestamp) && timestamp < range.start;
@@ -1633,8 +1671,16 @@ export class SteamaOperationsService {
     const observedIntervals = rows.reduce((sum, row) => sum + row.observedIntervals, 0);
     const expectedIntervals = rows.reduce((sum, row) => sum + row.expectedIntervals, 0);
     const warnings: string[] = [];
+    const sharedSourceOverlap = range.start < this.dedicatedGridFromMs &&
+      selectedMeters.some((meter) => meter.operationalRole === 'grid_source') &&
+      selectedMeters.some((meter) => meter.operationalRole === 'generator_source' &&
+        this.generatorAssignmentStart(meter.meterNumber) < this.dedicatedGridFromMs);
+    const aggregateComparable = scope !== 'all' && scope !== 'unclassified' && !sharedSourceOverlap;
     if (scope === 'all') {
       warnings.push('Source, bulk and downstream customer meters are listed together for comparison; their kWh must not be treated as one physical energy total.');
+    }
+    if (sharedSourceOverlap) {
+      warnings.push('The shared supply and generator readings are shown per meter. A combined total would count generator energy twice.');
     }
     if (unavailableMeterCount > 0) warnings.push(`${unavailableMeterCount} selected meter(s) could not be reported.`);
     const missingRequestedIds = meterIds.filter((meterId) => !selectedMeters.some((meter) => meter.providerId === meterId));
@@ -1664,7 +1710,7 @@ export class SteamaOperationsService {
         mismatchedCustomerCount: tariff.mismatchedCustomerCount
       },
       summary: {
-        aggregateComparable: scope !== 'all' && scope !== 'unclassified',
+        aggregateComparable,
         meterCount: selectedMeters.length,
         reportingMeterCount: rows.filter((row) => row.usageKwh > 0 || row.observedIntervals > 0).length,
         totalUsageKwh,
@@ -1801,6 +1847,47 @@ export class SteamaOperationsService {
     };
   }
 
+  async getSourcePower(): Promise<SteamaSourcePower> {
+    const cached = this.cachedSourcePower;
+    if (cached && cached.expiresAt > Date.now()) return cached.value;
+
+    return this.runSingleFlight('source-power', async () => {
+      const checkedAt = Date.now();
+      const overview = await this.getOverview();
+      const meters = overview.meters.filter((meter): meter is SteamaMeterSummary & {
+        operationalRole: 'solar_source' | 'grid_source';
+      } => meter.siteName.toLowerCase() === 'na-aka hub' &&
+        (meter.operationalRole === 'solar_source' || meter.operationalRole === 'grid_source'));
+      const readings = await Promise.all(meters.map(async meter => {
+        const previous = cached?.value.readings.find(row => row.meterNumber === meter.meterNumber);
+        const base = { role: meter.operationalRole, meterNumber: meter.meterNumber,
+          cadenceMinutes: this.readingCadence(meter.meterNumber, floorHour(checkedAt))?.minutes ?? 60,
+          name: meter.operationalRole === 'solar_source' ? 'Inverter output' :
+            checkedAt < this.dedicatedGridFromMs ? 'Shared grid / generator' : 'AEDC grid' };
+        try {
+          const entries = asCollection(await this.client.request<unknown>({
+            path: `/meters/${encodeURIComponent(meter.providerId)}/metrics/PACT/readings/`,
+            query: { start_time: new Date(checkedAt - 3 * HOUR_MS).toISOString(), end_time: new Date(checkedAt).toISOString() }
+          })).records;
+          const sample = entries.reduce<SteamaSourcePower['readings'][number]['sample']>((latest, entry) => {
+            const measuredAt = isoDateValue(entry.timestamp);
+            const watts = numberValue(entry.reading);
+            if (!measuredAt || Date.parse(measuredAt) > checkedAt || watts === null || (latest && latest.measuredAt >= measuredAt)) {
+              return latest;
+            }
+            return { measuredAt, powerKw: watts / 1000 };
+          }, null);
+          return { ...base, sample: sample ?? previous?.sample ?? null, status: sample ? 'available' as const : 'missing' as const };
+        } catch {
+          return { ...base, sample: previous?.sample ?? null, status: 'unavailable' as const };
+        }
+      }));
+      const value = { readings };
+      this.cachedSourcePower = { value, expiresAt: Date.now() + 55_000 };
+      return value;
+    });
+  }
+
   async getEnergyMix(
     period: EnergyMixPeriod,
     forceRefresh = false,
@@ -1808,15 +1895,25 @@ export class SteamaOperationsService {
   ): Promise<SteamaEnergyMix> {
     const cacheKey = `${period}:${customRange?.from ?? 'preset'}:${customRange?.to ?? 'preset'}`;
     const cached = this.cachedEnergyMix.get(cacheKey);
-    if (!forceRefresh && cached && cached.expiresAt > Date.now()) {
+    const completedThrough = resolveEnergyMixRange(Date.now(), period, customRange).end;
+    if (!forceRefresh && cached && cached.expiresAt > Date.now() && Date.parse(cached.value.range.to) >= completedThrough) {
       return this.asCached(cached.value);
     }
 
-    const snapshotKey = `energy-mix-v5:${await this.tariffSnapshotVersion()}:${cacheKey}`;
+    const snapshotKey = `energy-mix-v6:${this.sourceSnapshotVersion()}:${await this.tariffSnapshotVersion()}:${cacheKey}`;
     if (!forceRefresh) {
       const retained = await this.getRetainedSnapshot<SteamaEnergyMix>(snapshotKey);
       if (retained && retained.value.summary.solarVsGrid && retained.value.summary.solarVsGenerator) {
-        if (this.snapshotIsStale(retained.retrievedAt, Math.max(this.cacheTtlMs, ENERGY_MIX_CACHE_TTL_MS))) {
+        if (Date.parse(retained.value.range.to) < completedThrough) {
+          try {
+            return await this.runSingleFlight(snapshotKey, () => this.buildEnergyMix(period, true, customRange));
+          } catch {
+            return this.asCached(retained.value);
+          }
+        }
+        if (!retained.value.hourlyProfile || this.snapshotIsStale(
+          retained.retrievedAt, Math.max(this.cacheTtlMs, ENERGY_MIX_CACHE_TTL_MS)
+        )) {
           this.refreshInBackground(snapshotKey, () => this.buildEnergyMix(period, true, customRange));
         }
         return this.asCached(retained.value);
@@ -1834,22 +1931,16 @@ export class SteamaOperationsService {
     const now = Date.now();
     const cacheKey = `${period}:${customRange?.from ?? 'preset'}:${customRange?.to ?? 'preset'}`;
     const cached = this.cachedEnergyMix.get(cacheKey);
-    if (!forceRefresh && cached && cached.expiresAt > now) {
-      return { ...cached.value, dataSource: { ...cached.value.dataSource, cached: true } };
-    }
-
     const range = resolveEnergyMixRange(now, period, customRange);
     const rangeStartMs = range.start;
     const rangeEndMs = range.end;
-    if (!Number.isFinite(rangeStartMs) || !Number.isFinite(rangeEndMs) || rangeEndMs <= rangeStartMs) {
+    if (!forceRefresh && cached && cached.expiresAt > now && Date.parse(cached.value.range.to) >= rangeEndMs) {
+      return this.asCached(cached.value);
+    }
+    if (!Number.isFinite(rangeStartMs) || !Number.isFinite(rangeEndMs) || rangeEndMs < rangeStartMs) {
       throw new Error('invalid_energy_mix_range');
     }
     const overview = await this.getOverview(forceRefresh);
-    const tariffVersions = await this.tariffRepository.listForRange(
-      TARIFF_SCOPE_KEY,
-      new Date(rangeStartMs).toISOString(),
-      new Date(rangeEndMs).toISOString()
-    );
     const sourceMeters = overview.meters.filter(
       (meter): meter is SteamaMeterSummary & {
         operationalRole: 'solar_source' | 'grid_source' | 'generator_source';
@@ -1857,6 +1948,118 @@ export class SteamaOperationsService {
         meter.operationalRole === 'solar_source' ||
         meter.operationalRole === 'grid_source' ||
         meter.operationalRole === 'generator_source'
+    );
+    const solarConfigured = sourceMeters.some((meter) => meter.operationalRole === 'solar_source');
+    const gridConfigured = sourceMeters.some((meter) => meter.operationalRole === 'grid_source');
+    const generatorMeters = sourceMeters.filter((meter) => meter.operationalRole === 'generator_source');
+    const generatorConfigured = generatorMeters.length > 0;
+    const sourceTopology = this.sourceTopology(generatorMeters, rangeStartMs, rangeEndMs);
+    const { gridSourceIncludesGenerator } = sourceTopology;
+    const topologyWarnings = [
+      ...(gridSourceIncludesGenerator
+        ? ['The conventional meter measures shared AEDC/generator supply. Dedicated generator readings are shown independently and excluded from the combined total while the feeds overlap.']
+        : rangeStartMs < this.dedicatedGridFromMs
+          ? ['Conventional supply includes historical shared readings. The AEDC contribution chart uses dedicated readings only.']
+          : []),
+      ...(sourceTopology.generatorMeterStatus === 'awaiting_first_reading'
+        ? ['The generator meter is assigned and awaiting its first reading.']
+        : !generatorConfigured ? ['No dedicated generator source meter is currently classified.'] : [])
+    ];
+
+    // During the first hour after midnight in Lagos, "Today" has no completed
+    // hourly interval yet. That is a valid empty reporting window, not a
+    // provider outage or an invalid request.
+    if (rangeEndMs === rangeStartMs) {
+      const emptyIntervals = new Map<string, number>();
+      const result: SteamaEnergyMix = {
+        dataSource: {
+          provider: 'SteamaCo',
+          mode: 'live_read_only',
+          retrievedAt: new Date(now).toISOString(),
+          scope: 'provider_meter_directives',
+          cached: false
+        },
+        period,
+        range: {
+          from: new Date(rangeStartMs).toISOString(),
+          to: new Date(rangeEndMs).toISOString(),
+          timezone: 'Africa/Lagos'
+        },
+        target: {
+          solarMinimumPercent: SOLAR_TARGET_MINIMUM,
+          solarMaximumPercent: SOLAR_TARGET_MAXIMUM
+        },
+        sourceTopology,
+        summary: {
+          solarKwh: 0,
+          gridKwh: 0,
+          generatorKwh: 0,
+          totalKwh: 0,
+          registerRecoveredKwh: 0,
+          registerRecoveryEvents: 0,
+          ignoredRegisterDrops: 0,
+          solarPercent: 0,
+          gridPercent: 0,
+          generatorPercent: 0,
+          generatorConfigured,
+          generatorActiveIntervals: generatorConfigured ? 0 : null,
+          estimatedGeneratorRuntimeHours: generatorConfigured ? 0 : null,
+          targetStatus: 'no_data',
+          solarVsGrid: buildPairComparison(
+            emptyIntervals,
+            emptyIntervals,
+            solarConfigured && gridConfigured,
+            rangeStartMs,
+            rangeEndMs
+          ),
+          solarVsGenerator: buildPairComparison(
+            emptyIntervals,
+            emptyIntervals,
+            solarConfigured && generatorConfigured,
+            rangeStartMs,
+            rangeEndMs
+          ),
+          matchedIntervals: 0,
+          expectedIntervals: 0,
+          coveragePercent: 0
+        },
+        sourceMeters: sourceMeters.map((meter) => ({
+          providerId: meter.providerId,
+          meterNumber: meter.meterNumber,
+          name: meter.name,
+          role: meter.operationalRole,
+          observedIntervals: 0,
+          recordedUsageKwh: 0,
+          registerRecoveredKwh: 0,
+          registerRecoveryEvents: 0,
+          ignoredRegisterDrops: 0,
+          firstReadingAt: null,
+          latestReadingAt: null
+        })),
+        buckets: [],
+        hourlyProfile: [],
+        warnings: [
+          'No completed hourly interval exists yet for the selected day. Today begins after the first hour is completed in Africa/Lagos.',
+          ...topologyWarnings
+        ]
+      };
+
+      this.cachedEnergyMix.set(cacheKey, {
+        value: result,
+        expiresAt: now + Math.max(this.cacheTtlMs, ENERGY_MIX_CACHE_TTL_MS)
+      });
+      await this.retainSnapshot(
+        `energy-mix-v6:${this.sourceSnapshotVersion()}:${await this.tariffSnapshotVersion()}:${cacheKey}`,
+        result,
+        result.dataSource.retrievedAt
+      );
+      return result;
+    }
+
+    const tariffVersions = await this.tariffRepository.listForRange(
+      TARIFF_SCOPE_KEY,
+      new Date(rangeStartMs).toISOString(),
+      new Date(rangeEndMs).toISOString()
     );
 
     const histories = await Promise.all(
@@ -1923,13 +2126,9 @@ export class SteamaOperationsService {
 
     const buckets = createEnergyBuckets(period, rangeStartMs, rangeEndMs);
     const bucketsByKey = new Map(buckets.map((bucket) => [bucket.key, bucket]));
-    const solarConfigured = sourceMeters.some((meter) => meter.operationalRole === 'solar_source');
-    const gridConfigured = sourceMeters.some((meter) => meter.operationalRole === 'grid_source');
-    const generatorConfigured = sourceMeters.some((meter) => meter.operationalRole === 'generator_source');
-    const requiredRoleMaps = [comparisonRoleIntervals.solar_source, comparisonRoleIntervals.grid_source];
-    if (generatorConfigured) requiredRoleMaps.push(comparisonRoleIntervals.generator_source);
     const matchedIntervalKeys = Array.from(comparisonRoleIntervals.solar_source.keys()).filter((key) =>
-      requiredRoleMaps.every((roleMap) => roleMap.has(key))
+      comparisonRoleIntervals.grid_source.has(key) ||
+      (Date.parse(key) >= this.dedicatedGridFromMs && comparisonRoleIntervals.generator_source.has(key))
     );
 
     const addRoleToBuckets = (
@@ -1940,7 +2139,8 @@ export class SteamaOperationsService {
       let total = 0;
       for (const [intervalKey, usageKwh] of intervals) {
         const intervalMs = new Date(intervalKey).getTime();
-        if (intervalMs < rangeStartMs || intervalMs >= rangeEndMs) continue;
+        if (intervalMs < rangeStartMs || intervalMs >= rangeEndMs ||
+          (role === 'generator_source' && intervalMs < this.dedicatedGridFromMs)) continue;
         total += usageKwh;
         const bucketKey = new Date(startOfEnergyBucket(intervalMs, period)).toISOString();
         const bucket = bucketsByKey.get(bucketKey);
@@ -2010,14 +2210,14 @@ export class SteamaOperationsService {
       comparisonRoleIntervals.solar_source,
       comparisonRoleIntervals.grid_source,
       solarConfigured && gridConfigured,
-      rangeStartMs,
+      gridSourceIncludesGenerator ? rangeStartMs : Math.max(rangeStartMs, this.dedicatedGridFromMs),
       rangeEndMs
     );
     const solarVsGenerator = buildPairComparison(
       comparisonRoleIntervals.solar_source,
       comparisonRoleIntervals.generator_source,
       solarConfigured && generatorConfigured,
-      rangeStartMs,
+      gridSourceIncludesGenerator ? rangeStartMs : Math.max(rangeStartMs, this.dedicatedGridFromMs),
       rangeEndMs
     );
     const expectedIntervals = Math.max(0, Math.round((rangeEndMs - rangeStartMs) / HOUR_MS));
@@ -2026,9 +2226,11 @@ export class SteamaOperationsService {
       return timestamp >= rangeStartMs && timestamp < rangeEndMs;
     }).length;
     const registerRecoveredKwh = roundEnergy(
-      sourceSummaries.reduce((sum, source) => sum + source.registerRecoveredKwh, 0)
+      buckets.reduce((sum, bucket) => sum + bucket.registerRecoveredKwh, 0)
     );
-    const registerRecoveryEvents = sourceSummaries.reduce(
+    const accountedSources = sourceSummaries.filter((source) =>
+      !gridSourceIncludesGenerator || source.role !== 'generator_source');
+    const registerRecoveryEvents = accountedSources.reduce(
       (sum, source) => sum + source.registerRecoveryEvents,
       0
     );
@@ -2066,13 +2268,30 @@ export class SteamaOperationsService {
     if (!sourceMeters.some((meter) => meter.operationalRole === 'grid_source')) {
       warnings.push('No grid source meter is currently classified.');
     }
-    if (!generatorConfigured) {
-      warnings.push(this.gridSourceIncludesGenerator
-        ? 'Generator energy is currently included in the shared AEDC/generator supply meter and cannot be separated until a dedicated generator meter is installed.'
-        : 'No dedicated generator source meter is currently classified.');
+    warnings.push(...topologyWarnings);
+    const intervalKeysByRole = {
+      solar_source: histories.filter(({ meter }) => meter.operationalRole === 'solar_source'),
+      grid_source: histories.filter(({ meter }) => meter.operationalRole === 'grid_source'),
+      generator_source: histories.filter(({ meter }) => meter.operationalRole === 'generator_source')
+    };
+    const recordedKwh = (role: keyof typeof intervalKeysByRole, key: string): number | null => {
+      const meters = intervalKeysByRole[role];
+      if (!meters.length || !meters.every(({ usage }) => usage.recordedIntervalKeys.has(key))) return null;
+      const value = comparisonRoleIntervals[role].get(key);
+      return value === undefined ? null : roundEnergy(value);
+    };
+    const profileStartMs = Math.max(rangeStartMs, startOfEnergyBucket(rangeEndMs - 1, 'daily'));
+    const hourlyProfile: NonNullable<SteamaEnergyMix['hourlyProfile']> = [];
+    for (let hour = profileStartMs; hour < rangeEndMs; hour += HOUR_MS) {
+      const from = new Date(hour).toISOString();
+      hourlyProfile.push({
+        from,
+        to: new Date(hour + HOUR_MS).toISOString(),
+        solarKwh: recordedKwh('solar_source', from),
+        gridKwh: recordedKwh('grid_source', from),
+        generatorKwh: recordedKwh('generator_source', from)
+      });
     }
-
-    const sourceTopology = this.sourceTopology(generatorConfigured);
 
     const result: SteamaEnergyMix = {
       dataSource: {
@@ -2116,6 +2335,7 @@ export class SteamaOperationsService {
       },
       sourceMeters: sourceSummaries,
       buckets,
+      hourlyProfile,
       warnings
     };
 
@@ -2124,7 +2344,7 @@ export class SteamaOperationsService {
       expiresAt: now + Math.max(this.cacheTtlMs, ENERGY_MIX_CACHE_TTL_MS)
     });
     await this.retainSnapshot(
-      `energy-mix-v5:${await this.tariffSnapshotVersion()}:${cacheKey}`,
+      `energy-mix-v6:${this.sourceSnapshotVersion()}:${await this.tariffSnapshotVersion()}:${cacheKey}`,
       result,
       result.dataSource.retrievedAt
     );
@@ -2142,7 +2362,7 @@ export class SteamaOperationsService {
       return this.asCached(cached.value);
     }
 
-    const snapshotKey = `revenue-v6:${await this.tariffSnapshotVersion()}:${cacheKey}`;
+    const snapshotKey = `revenue-v7:${this.sourceSnapshotVersion()}:${await this.tariffSnapshotVersion()}:${cacheKey}`;
     if (!forceRefresh) {
       const retained = await this.getRetainedSnapshot<SteamaRevenueAnalysis>(snapshotKey);
       if (retained) {
@@ -2180,7 +2400,8 @@ export class SteamaOperationsService {
     if (overviewResult.status === 'rejected') throw overviewResult.reason;
 
     const usageCharges = usageChargesResult.value;
-    const payments = paymentsResult.status === 'fulfilled' ? paymentsResult.value : [];
+    const payments = paymentsResult.status === 'fulfilled'
+      ? paymentsResult.value.filter((transaction) => !isPrepaidTestReference(transaction.reference)) : [];
     const overview = overviewResult.value;
     const tariff = await this.tariffContext(energyMix.range.from, energyMix.range.to, overview.customers);
     const roleByMeterNumber = new Map(
@@ -2196,10 +2417,13 @@ export class SteamaOperationsService {
         .filter((role): role is MeterOperationalRole => Boolean(role));
       if (roles.length === 1) roleByCustomerId.set(customer.providerId, roles[0]);
     }
-    const transactionRole = (transaction: SteamaCustomerTransaction): MeterOperationalRole =>
-      roleByCustomerId.get(transaction.customerId) ??
-      roleByMeterNumber.get(canonicalMeterNumber(transaction.meterNumber)) ??
-      'unknown';
+    const transactionRole = (transaction: SteamaCustomerTransaction): MeterOperationalRole => {
+      const customerRole = roleByCustomerId.get(transaction.customerId);
+      const meterRole = roleByMeterNumber.get(canonicalMeterNumber(transaction.meterNumber));
+      if (meterRole === 'generator_source' && Date.parse(transaction.timestamp) <
+        this.generatorAssignmentStart(transaction.meterNumber)) return customerRole ?? 'distribution_or_bulk';
+      return customerRole ?? meterRole ?? 'unknown';
+    };
     const buckets: SteamaRevenueBucket[] = energyMix.buckets.map((bucket) => ({
       key: bucket.key,
       label: bucket.label,
@@ -2329,7 +2553,7 @@ export class SteamaOperationsService {
     const warnings = [
       'Accrued energy revenue is measured consumption multiplied by the configured Band A retail tariff; it does not depend on when customers purchase credit or make payment.',
       energyMix.sourceTopology.gridSourceIncludesGenerator
-        ? 'The current conventional-supply meter combines AEDC grid and generator energy. Its revenue value is shown as a shared supply until a dedicated generator meter is installed.'
+        ? 'The conventional-supply meter is valued as shared supply. Generator meter readings are excluded from that value while the feeds overlap.'
         : 'AEDC grid and generator energy are reported separately when both dedicated source meters are configured.',
       'Customer UCH and PAY entries are retained as separate ledger and collections evidence; they do not drive accrued energy revenue.',
       'Actual AEDC, generator and solar operating costs are not configured. Energy revenue is an operational valuation, not a supplier payable or profit figure.',
@@ -2434,7 +2658,7 @@ export class SteamaOperationsService {
       expiresAt: now + Math.max(this.cacheTtlMs, ENERGY_MIX_CACHE_TTL_MS)
     });
     await this.retainSnapshot(
-      `revenue-v6:${await this.tariffSnapshotVersion()}:${cacheKey}`,
+      `revenue-v7:${this.sourceSnapshotVersion()}:${await this.tariffSnapshotVersion()}:${cacheKey}`,
       result,
       result.dataSource.retrievedAt
     );
@@ -2854,19 +3078,22 @@ export class SteamaOperationsService {
     return result;
   }
 
-  async getCustomer(providerId: string): Promise<SteamaCustomerDetail> {
+  async getCustomer(providerId: string, forceRefresh = false): Promise<SteamaCustomerDetail> {
     const snapshotKey = `customer-v2:${await this.tariffSnapshotVersion()}:${providerId}`;
-    const retained = await this.getRetainedSnapshot<SteamaCustomerDetail>(snapshotKey);
-    if (retained) {
-      if (this.snapshotIsStale(retained.retrievedAt, this.cacheTtlMs)) {
-        this.refreshInBackground(snapshotKey, () => this.buildCustomer(providerId));
-      }
-      return retained.value;
+    const retained = await this.getRetainedSnapshot<Omit<SteamaCustomerDetail, 'dataSource'>>(snapshotKey);
+    if (!forceRefresh && retained && !this.snapshotIsStale(retained.retrievedAt, this.cacheTtlMs)) {
+      return { ...retained.value, dataSource: { retrievedAt: retained.retrievedAt, status: 'cached' } };
     }
-    return this.runSingleFlight(snapshotKey, () => this.buildCustomer(providerId));
+    try {
+      return await this.runSingleFlight(snapshotKey, () => this.buildCustomer(providerId, snapshotKey));
+    } catch (error) {
+      if (!retained || (error instanceof SteamaReadOnlyError && error.status === 404 &&
+        error.requestPath === `/customers/${providerId}/`)) throw error;
+      return { ...retained.value, dataSource: { retrievedAt: retained.retrievedAt, status: 'provider_unavailable' } };
+    }
   }
 
-  private async buildCustomer(providerId: string): Promise<SteamaCustomerDetail> {
+  private async buildCustomer(providerId: string, snapshotKey: string): Promise<SteamaCustomerDetail> {
     const [customerPayload, balancesPayload, transactionsPayload, metersPayload] = await Promise.all([
       this.client.request<unknown>({ path: `/customers/${providerId}/` }),
       this.client.request<unknown>({ path: `/customers/${providerId}/balances/`, query: { page_size: 500 } }),
@@ -2895,10 +3122,13 @@ export class SteamaOperationsService {
       .sort((left, right) => right.timestamp.localeCompare(left.timestamp));
     const chronological = [...transactions].sort((left, right) => left.timestamp.localeCompare(right.timestamp));
     const usageCharges = transactions.filter((transaction) => transaction.category.toUpperCase() === 'UCH');
-    const payments = transactions.filter((transaction) => transaction.category.toUpperCase() === 'PAY');
+    const payments = transactions.filter((transaction) =>
+      transaction.category.toUpperCase() === 'PAY' && !isPrepaidTestReference(transaction.reference)
+    );
 
     const result: SteamaCustomerDetail = {
       ...summary,
+      dataSource: { retrievedAt: new Date().toISOString(), status: 'live' },
       meters: meterRecords.map((record) => ({
         providerId: stringValue(firstValue(record, ['id', 'pk', 'provider_id'])),
         meterNumber: stringValue(firstValue(record, ['reference', 'meter_number', 'number'])),
@@ -2927,11 +3157,7 @@ export class SteamaOperationsService {
           : [])
       ]
     };
-    await this.retainSnapshot(
-      `customer-v2:${await this.tariffSnapshotVersion()}:${providerId}`,
-      result,
-      new Date().toISOString()
-    );
+    await this.retainSnapshot(snapshotKey, result, result.dataSource.retrievedAt);
     return result;
   }
 
@@ -2966,6 +3192,47 @@ export class SteamaOperationsService {
 
     this.cachedReadingWindow = { value: readings, expiresAt: now + this.cacheTtlMs };
     return readings;
+  }
+
+  private readingCadence(meterNumber: string, hour: number) {
+    return this.sourceReadingCadences.find(schedule => schedule.meterNumber === meterNumber &&
+      hour >= Date.parse(schedule.from) && (!schedule.to || hour < Date.parse(schedule.to)));
+  }
+
+  private usageIntervalStart(meterNumber: string, timestamp: number) {
+    const hourlyStart = floorHour(timestamp) - HOUR_MS;
+    for (const schedule of this.sourceReadingCadences) {
+      if (schedule.meterNumber !== meterNumber) continue;
+      const intervalMs = schedule.minutes * 60_000;
+      const start = Math.floor(timestamp / intervalMs) * intervalMs - intervalMs;
+      if (start >= Date.parse(schedule.from) && (!schedule.to || start < Date.parse(schedule.to))) return start;
+    }
+    return hourlyStart;
+  }
+
+  private hourlyUsage(meterNumber: string, readings: DirectiveReading[]) {
+    const slots = new Map<string, DirectiveReading>();
+    for (const reading of readings) {
+      const previous = slots.get(reading.intervalStart);
+      if (!previous || reading.timestamp > previous.timestamp) slots.set(reading.intervalStart, reading);
+    }
+    const hours = new Map<string, DirectiveReading & { count: number }>();
+    for (const reading of slots.values()) {
+      const intervalStart = new Date(floorHour(Date.parse(reading.intervalStart))).toISOString();
+      const previous = hours.get(intervalStart);
+      hours.set(intervalStart, {
+        intervalStart, timestamp: previous && previous.timestamp > reading.timestamp ? previous.timestamp : reading.timestamp,
+        usageKwh: (previous?.usageKwh ?? 0) + reading.usageKwh, count: (previous?.count ?? 0) + 1
+      });
+    }
+    const hourly = [...hours.values()];
+    return {
+      readings: hourly.map(({ count: _count, ...hour }) => hour),
+      complete: new Set(hourly.filter(hour => {
+        const cadence = this.readingCadence(meterNumber, Date.parse(hour.intervalStart));
+        return hour.count === 60 / (cadence?.minutes ?? 60);
+      }).map(hour => hour.intervalStart))
+    };
   }
 
   private async getDirectiveMeterReadings(
@@ -3012,7 +3279,7 @@ export class SteamaOperationsService {
         const data = parseDirectiveData(firstValue(record, ['data', 'payload', 'message_data']));
         const usageKwh = numberValue(firstValue(data, ['usage_amount', 'usage', 'usage_kwh']));
         if (usageKwh === null || usageKwh < 0) return [];
-        const intervalStartMs = floorHour(new Date(timestamp).getTime()) - HOUR_MS;
+        const intervalStartMs = this.usageIntervalStart(meter.meterNumber, Date.parse(timestamp));
         if (intervalStartMs < rangeStartMs || intervalStartMs >= rangeEndMs) return [];
         return [{ timestamp, intervalStart: new Date(intervalStartMs).toISOString(), usageKwh }];
       });
@@ -3044,32 +3311,42 @@ export class SteamaOperationsService {
   private async getAuthoritativeMeterUsage(
     meter: Pick<
       SteamaMeterSummary,
-      'providerId' | 'meterNumber' | 'customerId' | 'customerName' | 'latestReadingKwh' | 'lastReadingAt'
+      'providerId' | 'meterNumber' | 'customerId' | 'customerName' | 'latestReadingKwh' | 'lastReadingAt' | 'operationalRole'
     >,
     rangeStartMs: number,
     rangeEndMs: number,
     forceRefresh: boolean
   ): Promise<AuthoritativeMeterUsage> {
-    const recordedReadings = await this.getDirectiveMeterReadings(
-      meter,
-      rangeStartMs,
-      rangeEndMs,
-      forceRefresh
-    );
+    const assignedFrom = this.generatorAssignmentStart(meter.meterNumber);
+    const relocated = Number.isFinite(assignedFrom);
+    let recordedReadings: DirectiveReading[] = [];
+    if (!relocated) {
+      recordedReadings = await this.getDirectiveMeterReadings(meter, rangeStartMs, rangeEndMs, forceRefresh);
+    } else if (rangeEndMs > assignedFrom) {
+      const assignedReadings = (await this.getDirectiveMeterReadings(
+        meter, floorHour(assignedFrom) - HOUR_MS, rangeEndMs, forceRefresh
+      )).filter((reading) => Date.parse(reading.timestamp) >= assignedFrom);
+      // The first reading can include the previous installation's register movement.
+      const firstHourEnd = assignedReadings.reduce((earliest, reading) =>
+        Math.min(earliest, floorHour(Date.parse(reading.timestamp))), Number.POSITIVE_INFINITY);
+      recordedReadings = assignedReadings.filter((reading) =>
+        Date.parse(reading.intervalStart) >= Math.max(rangeStartMs, firstHourEnd));
+    }
+    const hourly = this.hourlyUsage(meter.meterNumber, recordedReadings);
     if (!this.meterArchiveRepository) {
       return {
-        readings: recordedReadings.map((reading) => ({
+        readings: hourly.readings.map((reading) => ({
           ...reading,
           recordedUsageKwh: reading.usageKwh,
           registerRecoveredKwh: 0
         })),
-        recordedUsageKwh: roundEnergy(recordedReadings.reduce((sum, reading) => sum + reading.usageKwh, 0)),
+        recordedUsageKwh: roundEnergy(hourly.readings.reduce((sum, reading) => sum + reading.usageKwh, 0)),
         registerRecoveredKwh: 0,
         recoveryEvents: [],
         ignoredRegisterDrops: 0,
         ignoredAnomalousReadings: 0,
         intervalExcessEvents: 0,
-        recordedIntervalKeys: new Set(recordedReadings.map((reading) => reading.intervalStart))
+        recordedIntervalKeys: hourly.complete
       };
     }
 
@@ -3081,12 +3358,15 @@ export class SteamaOperationsService {
       to
     );
     const registerByTimestamp = new Map(
-      archivedRegisterReadings.map((reading) => [reading.timestamp, reading])
+      archivedRegisterReadings
+        .filter((reading) => Date.parse(reading.timestamp) >= assignedFrom)
+        .map((reading) => [reading.timestamp, reading])
     );
     if (
       meter.latestReadingKwh !== null &&
       meter.lastReadingAt &&
       Number.isFinite(new Date(meter.lastReadingAt).getTime()) &&
+      new Date(meter.lastReadingAt).getTime() >= assignedFrom &&
       new Date(meter.lastReadingAt).getTime() < rangeEndMs
     ) {
       registerByTimestamp.set(meter.lastReadingAt, {
@@ -3096,16 +3376,25 @@ export class SteamaOperationsService {
       });
     }
 
+    // Recovery works on hourly anchors. Intermediate register readings during a
+    // short cadence would otherwise be counted as additional recovered energy.
+    const hourlyRegisterReadings = Array.from(registerByTimestamp.values()).filter(reading => {
+      const timestamp = Date.parse(reading.timestamp);
+      const hour = floorHour(timestamp);
+      const cadence = this.readingCadence(meter.meterNumber, hour);
+      return !cadence || timestamp - hour < cadence.minutes * 60_000;
+    });
     const recovery = recoverUsageFromRegister({
-      intervals: recordedReadings,
-      registerReadings: Array.from(registerByTimestamp.values()),
-      baseline: this.registerBaselineFor(meter),
+      intervals: hourly.readings,
+      registerReadings: hourlyRegisterReadings,
+      baseline: relocated ? undefined : this.registerBaselineFor(meter),
       rangeStartMs,
-      rangeEndMs
+      rangeEndMs,
+      registerBoundaryMs: meter.operationalRole === 'grid_source' ? this.dedicatedGridFromMs : undefined
     });
     return {
       ...recovery,
-      recordedIntervalKeys: new Set(recordedReadings.map((reading) => reading.intervalStart)),
+      recordedIntervalKeys: hourly.complete,
       readings: recovery.intervals.map((reading: ReconciledUsageInterval) => ({
         timestamp: reading.timestamp,
         intervalStart: reading.intervalStart,
@@ -3124,7 +3413,7 @@ export class SteamaOperationsService {
       if (!reading.meterId || (reading.readingKwh === null && reading.usageKwh === null)) return [];
       const intervalStart = reading.usageKwh === null
         ? null
-        : new Date(floorHour(new Date(reading.timestamp).getTime()) - HOUR_MS).toISOString();
+        : new Date(this.usageIntervalStart(reading.meterNumber, Date.parse(reading.timestamp))).toISOString();
       return [{ ...reading, source, intervalStart }];
     });
   }

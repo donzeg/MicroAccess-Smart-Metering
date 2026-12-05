@@ -115,7 +115,8 @@ const providerErrorCode = (error: unknown): string =>
     : error instanceof Error ? error.message.split(':')[0] : 'provider_request_failed';
 
 export class SteamaIntelligenceService {
-  private cached: { value: SteamaIntelligenceSnapshot; expiresAt: number } | null = null;
+  private readonly cached = new Map<number, { value: SteamaIntelligenceSnapshot; expiresAt: number }>();
+  private readonly inFlight = new Map<number, Promise<SteamaIntelligenceSnapshot>>();
 
   constructor(
     private readonly client: SteamaIntelligenceRequester,
@@ -192,12 +193,36 @@ export class SteamaIntelligenceService {
   }
 
   async getSnapshot(forceRefresh = false, days = 30): Promise<SteamaIntelligenceSnapshot> {
-    if (!forceRefresh && this.cached && this.cached.expiresAt > Date.now()) {
-      return { ...this.cached.value, dataSource: { ...this.cached.value.dataSource, cached: true } };
+    const windowDays = Math.max(1, Math.min(days, 366));
+    const now = Date.now();
+    const cached = this.cached.get(windowDays);
+    if (!forceRefresh && cached && cached.expiresAt > now) {
+      return { ...cached.value, dataSource: { ...cached.value.dataSource, cached: true } };
     }
+    const active = this.inFlight.get(windowDays);
+    if (active) return active;
 
+    const request = this.buildSnapshot(forceRefresh, windowDays);
+    this.inFlight.set(windowDays, request);
+    try {
+      const value = await request;
+      const completedAt = Date.now();
+      for (const [key, entry] of this.cached) {
+        if (entry.expiresAt <= completedAt) this.cached.delete(key);
+      }
+      this.cached.delete(windowDays);
+      this.cached.set(windowDays, { value, expiresAt: completedAt + this.cacheTtlMs });
+      const oldest = this.cached.keys().next().value;
+      if (this.cached.size > 12 && oldest !== undefined) this.cached.delete(oldest);
+      return value;
+    } finally {
+      this.inFlight.delete(windowDays);
+    }
+  }
+
+  private async buildSnapshot(forceRefresh: boolean, days: number): Promise<SteamaIntelligenceSnapshot> {
     const to = new Date();
-    const from = new Date(to.getTime() - Math.max(1, Math.min(days, 366)) * 86_400_000);
+    const from = new Date(to.getTime() - days * 86_400_000);
     const range = { from: from.toISOString(), to: to.toISOString(), timezone: 'Africa/Lagos' as const };
     const [overview, rootResults] = await Promise.all([
       this.operations.getOverview(forceRefresh),
@@ -224,25 +249,24 @@ export class SteamaIntelligenceService {
       { key: 'importEnergy', label: 'Import energy', path: '/stats/import-energy/', dataType: 'DAY' },
       { key: 'reactiveEnergy', label: 'Reactive energy', path: '/stats/reactive-energy/', dataType: 'DAY' }
     ];
-    const series = await Promise.all(
-      [...siteSeriesDefinitions, ...globalSeriesDefinitions].map((definition) =>
-        this.loadSeries(definition.key, definition.label, definition.path, range.from, range.to, definition.dataType)
-      )
-    );
-
     const availabilityTargets = overview.meters
       .filter((meter) => meter.connectivity !== 'online' || ['grid_source', 'solar_source', 'generator_source'].includes(meter.operationalRole))
       .slice(0, 50);
-    const availability = await Promise.all(availabilityTargets.map((meter) =>
-      this.loadSeries(
-        `availability:${meter.providerId}`,
-        `${meter.meterNumber || meter.name} availability`,
-        `/meters/${meter.providerId}/availability-hours/`,
-        range.from,
-        range.to,
-        'DAY'
-      )
-    ));
+    const [series, availability] = await Promise.all([
+      Promise.all([...siteSeriesDefinitions, ...globalSeriesDefinitions].map((definition) =>
+        this.loadSeries(definition.key, definition.label, definition.path, range.from, range.to, definition.dataType)
+      )),
+      Promise.all(availabilityTargets.map((meter) =>
+        this.loadSeries(
+          `availability:${meter.providerId}`,
+          `${meter.meterNumber || meter.name} availability`,
+          `/meters/${meter.providerId}/availability-hours/`,
+          range.from,
+          range.to,
+          'DAY'
+        )
+      ))
+    ]);
 
     const assessments = overview.meters.map<MeterOnboardingAssessment>((meter) => {
       const issues: MeterOnboardingAssessment['issues'] = [];
@@ -345,7 +369,6 @@ export class SteamaIntelligenceService {
         'Provider writes remain disabled. This page is an evidence and readiness view only.'
       ]
     };
-    this.cached = { value: snapshot, expiresAt: Date.now() + this.cacheTtlMs };
     return snapshot;
   }
 

@@ -28,7 +28,9 @@ type ReportType = (typeof reportTypes)[number];
 const scopes: MeterReportScope[] = ['all', 'source', 'bulk', 'customer_load', 'unclassified'];
 const periods: EnergyMixPeriod[] = ['hourly', 'daily', 'weekly', 'monthly'];
 const datePattern = /^\d{4}-\d{2}-\d{2}$/;
-const dateOnly = (date: Date): string => date.toISOString().slice(0, 10);
+const reportDate = new Intl.DateTimeFormat('sv-SE', {
+	timeZone: 'Africa/Lagos', year: 'numeric', month: '2-digit', day: '2-digit'
+});
 
 export const load: PageServerLoad = async ({ cookies, fetch, url }) => {
 	const token = cookies.get('msm_session');
@@ -47,8 +49,8 @@ export const load: PageServerLoad = async ({ cookies, fetch, url }) => {
 		? (requestedPeriod as EnergyMixPeriod)
 		: 'monthly';
 	const now = new Date();
-	const today = dateOnly(now);
-	const defaultFrom = `${now.getUTCFullYear()}-01-01`;
+	const today = reportDate.format(now);
+	const defaultFrom = `${today.slice(0, 4)}-01-01`;
 	const requestedFrom = url.searchParams.get('from') ?? '';
 	const requestedTo = url.searchParams.get('to') ?? '';
 	const from = datePattern.test(requestedFrom) ? requestedFrom : defaultFrom;

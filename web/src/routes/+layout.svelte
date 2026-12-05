@@ -16,7 +16,7 @@
 
 <svelte:head>
 	<link rel="icon" href={favicon} />
-	<meta name="theme-color" content="#001D39" />
+	<meta name="theme-color" content="#001D46" />
 </svelte:head>
 
 {@render children()}
@@ -32,58 +32,60 @@
 	:root {
 		font-family: Inter, Aptos, "Segoe UI", system-ui, -apple-system, sans-serif;
 		font-synthesis: none;
-		color: #16334d;
-		background: #eef4f7;
-		--navy: #001d39;
-		--nav-surface: #001d39;
-		--blue: #0a4174;
-		--action: #0a4174;
-		--steel: #49769f;
-		--teal: #4e8ea2;
-		--mist: #6ea2b3;
-		--sky: #7bbde8;
-		--pale: #bdd8e9;
-		--pale-blue: #e9f3f9;
+		color: var(--text);
+		background: var(--canvas);
+		--navy: #001d46;
+		--nav-surface: #001d46;
+		--nav-text: #b7d0f1;
+		--blue: #0058d6;
+		--blue-accent: #0068ff;
+		--action: #0068ff;
+		--action-hover: #0054c7;
+		--steel: #48678c;
+		--teal: #347991;
+		--mist: #a7c7f1;
+		--sky: #8ebaff;
+		--pale: #cadcf8;
+		--pale-blue: #e6f0ff;
 		--surface: #ffffff;
-		--canvas: #eef4f7;
-		--text: #16334d;
-		--text-muted: #6b7f90;
-		--line: #d8e3e9;
-		--line-soft: #e9f0f4;
-		--success: #14784f;
-		--warning: #b47805;
-		--danger: #c13c43;
-		--generator: #d8892f;
-		--surface-soft: #f4f8fa;
-		--shadow-sm: 0 6px 18px rgba(0, 29, 57, 0.045);
-		--shadow-lg: 0 24px 70px rgba(0, 29, 57, 0.12);
+		--canvas: #f5fafe;
+		--text: #183356;
+		--text-muted: #526982;
+		--line: #d7e5f5;
+		--line-soft: #e7effa;
+		--success: #087a2d;
+		--solar-accent: #2ab34b;
+		--solar-label: #00852b;
+		--warning: #945300;
+		--danger: #b83145;
+		--generator: #ffad32;
+		--surface-soft: #f2f7ff;
+		--shadow-sm: 0 6px 18px rgba(0, 29, 70, 0.05);
+		--shadow-lg: 0 24px 70px rgba(0, 29, 70, 0.13);
 	}
 
 	:global(html[data-theme='dark']) {
 		color-scheme: dark;
-		color: #dceaf3;
-		background: #071824;
-		--navy: #d9efff;
-		--nav-surface: #00182b;
-		--blue: #79bceb;
-		--action: #14679b;
-		--steel: #8cb7d2;
+		--navy: #eaf3ff;
+		--nav-surface: #001634;
+		--blue: #91beff;
+		--blue-accent: #589bff;
+		--steel: #a4c2e7;
 		--teal: #72bbca;
-		--mist: #8cb8c6;
-		--sky: #7bc7ef;
-		--pale: #33566b;
-		--pale-blue: #173448;
-		--surface: #0d2434;
-		--surface-soft: #132d3e;
-		--canvas: #071824;
-		--text: #dceaf3;
-		--text-muted: #9fb5c4;
-		--line: #294554;
-		--line-soft: #203a49;
-		--success: #65d3a4;
-		--warning: #efb952;
-		--danger: #ff868b;
-		--generator: #f0a84f;
+		--pale: #355477;
+		--pale-blue: #1a385f;
+		--surface: #112238;
+		--surface-soft: #162b46;
+		--canvas: #0a1728;
+		--text: #dbe9fc;
+		--text-muted: #a6bdd7;
+		--line: #36516f;
+		--line-soft: #2c4160;
+		--success: #6adf8e;
+		--solar-accent: #56d174;
+		--solar-label: #7bdd8e;
+		--warning: #ffc168;
+		--danger: #ff939e;
 		--shadow-sm: 0 6px 18px rgba(0, 0, 0, .18);
 		--shadow-lg: 0 24px 70px rgba(0, 0, 0, .32);
 	}
@@ -91,8 +93,8 @@
 	:global(html) { scroll-behavior: smooth; }
 	:global(body) { margin: 0; min-width: 320px; min-height: 100vh; background: var(--canvas); color: var(--text); transition: background .2s ease, color .2s ease; }
 	:global(button), :global(input), :global(select) { font-family: inherit; }
-	:global(button:focus-visible), :global(a:focus-visible), :global(input:focus-visible), :global(select:focus-visible) { outline: 3px solid rgba(123, 189, 232, .45); outline-offset: 2px; }
-	:global(::selection) { background: var(--sky); color: var(--navy); }
+	:global(button:focus-visible), :global(a:focus-visible), :global(input:focus-visible), :global(select:focus-visible) { outline: 2px solid var(--blue-accent); outline-offset: 3px; }
+	:global(::selection) { background: var(--sky); color: var(--nav-surface); }
 	.navigation-progress { position: fixed; z-index: 1000; top: .8rem; left: 50%; display: flex; align-items: center; gap: .55rem; padding: .58rem .78rem; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--text); box-shadow: var(--shadow-lg); transform: translateX(-50%); }
 	.navigation-progress span { width: .8rem; height: .8rem; border: 2px solid var(--pale); border-top-color: var(--action); border-radius: 50%; animation: navigation-spin .7s linear infinite; }
 	.navigation-progress strong { font-size: .72rem; }

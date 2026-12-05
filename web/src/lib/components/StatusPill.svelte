@@ -15,8 +15,8 @@
 		max-width: 100%;
 		padding: 0.28rem 0.55rem;
 		border-radius: 999px;
-		background: #eef2f5;
-		color: #536473;
+		background: var(--surface-soft);
+		color: var(--text-muted);
 		font-size: 0.7rem;
 		font-weight: 700;
 		line-height: 1.2;
@@ -31,18 +31,18 @@
 	}
 
 	.success {
-		background: #e5f4ed;
-		color: #15744b;
+		background: color-mix(in srgb, var(--success) 12%, var(--surface));
+		color: var(--success);
 	}
 
 	.danger {
-		background: #fdebec;
-		color: #bd3038;
+		background: color-mix(in srgb, var(--danger) 12%, var(--surface));
+		color: var(--danger);
 	}
 
 	.warning {
-		background: #fff4dc;
-		color: #9a6500;
+		background: color-mix(in srgb, var(--warning) 12%, var(--surface));
+		color: var(--warning);
 	}
 
 	.info {

@@ -54,13 +54,15 @@ export const recoverUsageFromRegister = ({
   registerReadings,
   baseline,
   rangeStartMs,
-  rangeEndMs
+  rangeEndMs,
+  registerBoundaryMs
 }: {
   intervals: ArchivedUsageInterval[];
   registerReadings: ArchivedRegisterReading[];
   baseline?: MeterRegisterBaseline;
   rangeStartMs: number;
   rangeEndMs: number;
+  registerBoundaryMs?: number;
 }): RegisterUsageRecovery => {
   const byInterval = new Map<string, ReconciledUsageInterval>();
   for (const interval of intervals) {
@@ -117,7 +119,8 @@ export const recoverUsageFromRegister = ({
       ignoredAnomalousReadings += 1;
       continue;
     }
-    if (!anchor) {
+    if (!anchor || (registerBoundaryMs !== undefined && reading.timestampMs >= registerBoundaryMs &&
+      Date.parse(anchor.timestamp) < registerBoundaryMs)) {
       anchor = { timestamp: reading.timestamp, readingKwh: reading.readingKwh };
       continue;
     }

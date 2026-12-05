@@ -137,7 +137,22 @@ describeWhenPostgres('MSM postgres parity integration', () => {
     });
 
     expect(reconcileBatch.statusCode).toBe(200);
-    expect(reconcileBatch.json().reconciled).toBeGreaterThanOrEqual(1);
+    expect(reconcileBatch.json()).toMatchObject({ reconciled: 0, stillFailed: 1 });
+
+    const reconciled = await app.inject({
+      method: 'POST',
+      url: `/api/v1/purchases/${failedPurchaseId}/reconcile`,
+      headers: { Authorization: `Bearer ${token}` },
+      payload: {
+        providerStatus: 'credited',
+        providerReference: 'postgres-parity-provider-transaction',
+        observedAt: new Date().toISOString(),
+        source: 'provider_transaction',
+        note: 'Matched against the isolated provider transaction evidence.'
+      }
+    });
+    expect(reconciled.statusCode).toBe(200);
+    expect(reconciled.json().state).toBe('reconciled');
 
     const filteredAuditLogs = await app.inject({
       method: 'GET',

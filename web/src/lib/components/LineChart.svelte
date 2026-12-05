@@ -18,9 +18,9 @@
 	{#if values.length > 1}
 		<div class="scale"><span>{number(max)} {unit}</span><span>{number(min)} {unit}</span></div>
 		<svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden="true">
-			<defs><linearGradient id="fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4e8ea2" stop-opacity=".34"/><stop offset="1" stop-color="#4e8ea2" stop-opacity="0"/></linearGradient></defs>
+			<defs><linearGradient id="fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--blue-accent)" stop-opacity=".25"/><stop offset="1" stop-color="var(--blue-accent)" stop-opacity="0"/></linearGradient></defs>
 			<polygon points={`${pad},${height - pad} ${points} ${width - pad},${height - pad}`} fill="url(#fill)" />
-			<polyline points={points} fill="none" stroke="#0a4174" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+			<polyline points={points} fill="none" stroke="var(--blue-accent)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
 		</svg>
 	{:else}
 		<div class="empty">At least two dated values are required to draw a trend.</div>
@@ -28,7 +28,7 @@
 </div>
 
 <style>
-	.chart { position: relative; min-height: 13.75rem; border-radius: .85rem; background: linear-gradient(180deg, #f7fbfd, #fff); overflow: hidden; }
+	.chart { position: relative; min-height: 13.75rem; border-radius: .85rem; background: linear-gradient(180deg, var(--surface-soft), var(--surface)); overflow: hidden; }
 	svg { display: block; width: 100%; height: 13.75rem; }
 	.scale { position: absolute; z-index: 1; inset: .65rem .8rem auto; display: flex; justify-content: space-between; color: var(--text-muted); font-size: .62rem; }
 	.empty { display: grid; min-height: 13.75rem; place-items: center; color: var(--text-muted); font-size: .75rem; }

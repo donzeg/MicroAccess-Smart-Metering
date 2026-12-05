@@ -1,4 +1,5 @@
-import { loadEnergyMix, loadOperationsOverview, loadSteamaIntelligence } from '#lib/server/msmApi.js';
+import { loadEnergyMix, loadOperationsOverview, loadSteamaIntelligence, portalOperations } from '#lib/server/msmApi.js';
+import { portalAlertHref, type PortalAlert } from '#lib/portalOperations.js';
 import type {
 	DashboardError,
 	ManagementAlert,
@@ -54,10 +55,11 @@ export const loadManagementAlertFeed = async (
 	forceRefresh = false
 ): Promise<ManagementAlertResult> => {
 	const today = lagosToday();
-	const [operations, energyMix, intelligence] = await Promise.all([
+	const [operations, energyMix, intelligence, customer] = await Promise.all([
 		loadOperationsOverview(fetcher, token, forceRefresh),
 		loadEnergyMix(fetcher, token, 'hourly', forceRefresh, { from: today, to: today }),
-		loadSteamaIntelligence(fetcher, token, forceRefresh, 30)
+		loadSteamaIntelligence(fetcher, token, forceRefresh, 30),
+		portalOperations<{ alerts: PortalAlert[] }>(fetcher, token, '/alerts')
 	]);
 
 	if (operations.status === 401 || energyMix.status === 401 || intelligence.status === 401) {
@@ -121,15 +123,15 @@ export const loadManagementAlertFeed = async (
 				source: 'energy_mix'
 			});
 		}
-		if (!energyMix.data.sourceTopology.generatorSeparatelyMetered) {
+		if (energyMix.data.sourceTopology.generatorMeterStatus === 'unconfigured') {
 			alerts.push({
 				id: 'energy:generator_meter_gap',
 				title: 'Dedicated generator meter pending',
-				description: 'Generator usage remains combined with the shared AEDC / generator supply reading.',
+				description: 'The meter register has no generator source.',
 				severity: 'medium',
 				category: 'configuration',
 				affectedCount: 1,
-				action: 'Install and commission the dedicated generator meter to separate generator contribution and cost.',
+				action: 'Confirm the generator meter assignment.',
 				href: '/energy-mix?range=today',
 				observedAt: energyMix.data.dataSource.retrievedAt,
 				source: 'energy_mix'
@@ -186,6 +188,21 @@ export const loadManagementAlertFeed = async (
 	} else if (intelligence.error) {
 		warnings.push(`Provider intelligence alerts unavailable: ${intelligence.error.message}`);
 	}
+
+  if (customer.data) {
+    const checkedAt = new Date().toISOString();
+    for (const [index,item] of customer.data.alerts.entries()) {
+      alerts.push({
+        id: 'portal:' + item.kind + ':' + item.target + ':' + index, title: item.reason, description: item.label,
+        severity: item.kind === 'order' ? 'high' : 'medium',
+        category: item.kind === 'order' ? 'commercial' : item.kind === 'meter' ? 'connectivity' : 'customer',
+        affectedCount: 1, action: 'Open the customer operations record.', href: portalAlertHref(item),
+        observedAt: checkedAt, source: 'customer_portal'
+      });
+    }
+  } else if (customer.status !== 404 && customer.error) {
+    warnings.push('Customer operations alerts unavailable: ' + customer.error.message);
+  }
 
 	alerts.sort((left, right) =>
 		severityRank[left.severity] - severityRank[right.severity]

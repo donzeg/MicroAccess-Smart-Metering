@@ -53,22 +53,22 @@
 	}
 
 	.kpi.teal .icon-wrap {
-		background: #e5f1f3;
+		background: color-mix(in srgb, var(--teal) 12%, var(--surface));
 		color: var(--teal);
 	}
 
 	.kpi.green .icon-wrap {
-		background: #e5f4ed;
+		background: color-mix(in srgb, var(--success) 12%, var(--surface));
 		color: var(--success);
 	}
 
 	.kpi.amber .icon-wrap {
-		background: #fff4dc;
+		background: color-mix(in srgb, var(--warning) 12%, var(--surface));
 		color: var(--warning);
 	}
 
 	.kpi.red .icon-wrap {
-		background: #fdebec;
+		background: color-mix(in srgb, var(--danger) 12%, var(--surface));
 		color: var(--danger);
 	}
 

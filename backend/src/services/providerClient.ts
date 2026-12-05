@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isPrepaidTestReference } from '../utils/prepaidReference.js';
 
 export interface ProviderCreditRequest {
   customerId: string;
@@ -91,6 +92,26 @@ export class SteamaProviderClient implements CreditProvider {
 
   constructor(private readonly options: SteamaProviderClientOptions) {
     this.throttle = new ProviderRequestThrottle(options.requestsPerSecond);
+  }
+
+  async submitVerifiedPayment(customerId: string, amountKobo: number, reference: string): Promise<void> {
+    if (!Number.isSafeInteger(amountKobo) || amountKobo <= 0 ||
+      !/^\d+$/.test(customerId) || (!isPrepaidTestReference(reference) &&
+        !/^MSM-PAY-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(reference))) throw new Error('invalid_payment_request');
+    const token = await this.getAccessToken();
+    await this.throttle.waitTurn();
+    const response = await fetch(`${this.normalizeBaseUrl()}/customers/${customerId}/transactions/`, {
+      method: 'POST',
+      redirect: 'error',
+      headers: { Authorization: `Token ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ amount: (amountKobo / 100).toFixed(2), category: 'PAY', reference }),
+      signal: AbortSignal.timeout(this.options.timeoutMs)
+    });
+    if (response.status !== 201) {
+      await response.body?.cancel();
+      throw new Error(`payment_http_${response.status}`);
+    }
+    await response.body?.cancel();
   }
 
   async postCustomerCredit(request: ProviderCreditRequest): Promise<ProviderCreditResult> {

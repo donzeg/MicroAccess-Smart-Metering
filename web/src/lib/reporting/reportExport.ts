@@ -20,15 +20,19 @@ export interface ReportExportDocument {
 }
 
 const BRAND = {
-	navy: [0, 43, 77] as [number, number, number],
-	blue: [16, 79, 130] as [number, number, number],
-	cyan: [35, 203, 214] as [number, number, number],
-	sky: [90, 181, 226] as [number, number, number],
-	green: [21, 183, 68] as [number, number, number],
-	slate: [67, 89, 110] as [number, number, number],
-	pale: [238, 246, 250] as [number, number, number],
-	line: [209, 224, 232] as [number, number, number]
+	navy: [0, 29, 70] as [number, number, number],
+	blue: [0, 88, 214] as [number, number, number],
+	accent: [0, 104, 255] as [number, number, number],
+	sky: [142, 186, 255] as [number, number, number],
+	green: [42, 179, 75] as [number, number, number],
+	slate: [82, 105, 130] as [number, number, number],
+	pale: [242, 247, 255] as [number, number, number],
+	line: [215, 229, 245] as [number, number, number]
 };
+
+const workbookColor = (rgb: readonly number[]) => ({
+	argb: `FF${rgb.map((channel) => channel.toString(16).padStart(2, '0')).join('').toUpperCase()}`
+});
 
 let logoDataUrl: Promise<string> | null = null;
 
@@ -107,7 +111,7 @@ export async function buildBrandedPdf(report: ReportExportDocument, logo: string
 		document.setPage(pageNumber);
 		document.setFillColor(...BRAND.navy);
 		document.rect(0, 0, pageWidth, 5, 'F');
-		document.setFillColor(...BRAND.cyan);
+		document.setFillColor(...BRAND.accent);
 		document.rect(0, 5, pageWidth * 0.42, 1.6, 'F');
 		document.setFillColor(...BRAND.blue);
 		document.rect(pageWidth * 0.42, 5, pageWidth * 0.25, 1.6, 'F');
@@ -165,7 +169,7 @@ export async function buildBrandedPdf(report: ReportExportDocument, logo: string
 		document.setFillColor(...BRAND.pale);
 		document.setDrawColor(...BRAND.line);
 		document.roundedRect(x, 54, summaryWidth, 20, 2.2, 2.2, 'FD');
-		document.setFillColor(...(index === 0 ? BRAND.cyan : BRAND.sky));
+		document.setFillColor(...(index === 0 ? BRAND.accent : BRAND.sky));
 		document.roundedRect(x, 54, 2, 20, 1, 1, 'F');
 		document.setFont('helvetica', 'normal');
 		document.setFontSize(6.5);
@@ -274,17 +278,17 @@ export async function buildBrandedExcel(report: ReportExportDocument, logo: stri
 	sheet.mergeCells(`C1:${lastColumn}2`);
 	const titleCell = sheet.getCell('C1');
 	titleCell.value = report.title;
-	titleCell.font = { name: 'Aptos Display', size: 20, bold: true, color: { argb: 'FF002B4D' } };
+	titleCell.font = { name: 'Aptos Display', size: 20, bold: true, color: workbookColor(BRAND.navy) };
 	titleCell.alignment = { vertical: 'middle', horizontal: 'right' };
 	sheet.mergeCells(`C3:${lastColumn}3`);
 	const subtitleCell = sheet.getCell('C3');
 	subtitleCell.value = 'MANAGEMENT & ENERGY INTELLIGENCE';
-	subtitleCell.font = { name: 'Aptos', size: 9, bold: true, color: { argb: 'FF104F82' } };
+	subtitleCell.font = { name: 'Aptos', size: 9, bold: true, color: workbookColor(BRAND.blue) };
 	subtitleCell.alignment = { horizontal: 'right' };
 	sheet.getRow(4).height = 6;
 	for (let column = 1; column <= columnCount; column += 1) {
 		const cell = sheet.getCell(4, column);
-		cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: column <= Math.ceil(columnCount * 0.45) ? 'FF23CBD6' : column <= Math.ceil(columnCount * 0.8) ? 'FF105082' : 'FF15B744' } };
+		cell.fill = { type: 'pattern', pattern: 'solid', fgColor: workbookColor(column <= Math.ceil(columnCount * 0.45) ? BRAND.accent : column <= Math.ceil(columnCount * 0.8) ? BRAND.blue : BRAND.green) };
 	}
 
 	sheet.mergeCells(`A5:${Math.max(2, Math.floor(columnCount / 2)) === 2 ? 'B' : sheet.getColumn(Math.floor(columnCount / 2)).letter}5`);
@@ -297,7 +301,7 @@ export async function buildBrandedExcel(report: ReportExportDocument, logo: stri
 	sheet.getCell(6, Math.floor(columnCount / 2) + 1).value = `Source: ${report.source}`;
 	for (const rowNumber of [5, 6]) {
 		sheet.getRow(rowNumber).eachCell({ includeEmpty: true }, (cell) => {
-			cell.font = { name: 'Aptos', size: 9, color: { argb: 'FF43596E' } };
+			cell.font = { name: 'Aptos', size: 9, color: workbookColor(BRAND.slate) };
 			cell.alignment = { vertical: 'middle' };
 		});
 	}
@@ -314,15 +318,15 @@ export async function buildBrandedExcel(report: ReportExportDocument, logo: stri
 		valueCell.value = item.value;
 		detailCell.value = item.detail ?? '';
 		for (const cell of [labelCell, valueCell, detailCell]) {
-			cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEEF6FA' } };
-			cell.border = { left: { style: 'thin', color: { argb: 'FFD1E0E8' } }, right: { style: 'thin', color: { argb: 'FFD1E0E8' } } };
+			cell.fill = { type: 'pattern', pattern: 'solid', fgColor: workbookColor(BRAND.pale) };
+			cell.border = { left: { style: 'thin', color: workbookColor(BRAND.line) }, right: { style: 'thin', color: workbookColor(BRAND.line) } };
 			cell.alignment = { vertical: 'middle' };
 		}
-		labelCell.font = { name: 'Aptos', size: 8, bold: true, color: { argb: 'FF43596E' } };
-		valueCell.font = { name: 'Aptos Display', size: 14, bold: true, color: { argb: 'FF002B4D' } };
-		detailCell.font = { name: 'Aptos', size: 8, color: { argb: 'FF43596E' } };
-		labelCell.border = { ...labelCell.border, top: { style: 'thin', color: { argb: 'FFD1E0E8' } } };
-		detailCell.border = { ...detailCell.border, bottom: { style: 'thin', color: { argb: 'FFD1E0E8' } } };
+		labelCell.font = { name: 'Aptos', size: 8, bold: true, color: workbookColor(BRAND.slate) };
+		valueCell.font = { name: 'Aptos Display', size: 14, bold: true, color: workbookColor(BRAND.navy) };
+		detailCell.font = { name: 'Aptos', size: 8, color: workbookColor(BRAND.slate) };
+		labelCell.border = { ...labelCell.border, top: { style: 'thin', color: workbookColor(BRAND.line) } };
+		detailCell.border = { ...detailCell.border, bottom: { style: 'thin', color: workbookColor(BRAND.line) } };
 	});
 
 	const headerRowNumber = 12;
@@ -331,7 +335,7 @@ export async function buildBrandedExcel(report: ReportExportDocument, logo: stri
 		const cell = headerRow.getCell(index + 1);
 		cell.value = header;
 		cell.font = { name: 'Aptos', size: 9, bold: true, color: { argb: 'FFFFFFFF' } };
-		cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF002B4D' } };
+		cell.fill = { type: 'pattern', pattern: 'solid', fgColor: workbookColor(BRAND.navy) };
 		cell.alignment = { vertical: 'middle', wrapText: true };
 	});
 	headerRow.height = 28;
@@ -341,10 +345,10 @@ export async function buildBrandedExcel(report: ReportExportDocument, logo: stri
 		values.forEach((value, columnIndex) => {
 			const cell = row.getCell(columnIndex + 1);
 			cell.value = value === null || value === undefined ? '' : typeof value === 'boolean' ? (value ? 'Yes' : 'No') : value;
-			cell.font = { name: 'Aptos', size: 9, color: { argb: 'FF002B4D' } };
+			cell.font = { name: 'Aptos', size: 9, color: workbookColor(BRAND.navy) };
 			cell.alignment = { vertical: 'middle', wrapText: true };
-			cell.border = { bottom: { style: 'hair', color: { argb: 'FFD1E0E8' } } };
-			if (rowIndex % 2 === 1) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF6FAFC' } };
+			cell.border = { bottom: { style: 'hair', color: workbookColor(BRAND.line) } };
+			if (rowIndex % 2 === 1) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: workbookColor(BRAND.pale) };
 			const numberFormat = excelColumnFormat(report.headers[columnIndex] ?? '');
 			if (typeof value === 'number' && numberFormat) cell.numFmt = numberFormat;
 		});
@@ -365,13 +369,13 @@ export async function buildBrandedExcel(report: ReportExportDocument, logo: stri
 		sheet.mergeCells(finalRow, 1, finalRow, columnCount);
 		const notesTitle = sheet.getCell(finalRow, 1);
 		notesTitle.value = 'REPORT NOTES';
-		notesTitle.font = { name: 'Aptos', size: 9, bold: true, color: { argb: 'FF104F82' } };
+		notesTitle.font = { name: 'Aptos', size: 9, bold: true, color: workbookColor(BRAND.blue) };
 		for (const note of report.notes) {
 			finalRow += 1;
 			sheet.mergeCells(finalRow, 1, finalRow, columnCount);
 			const noteCell = sheet.getCell(finalRow, 1);
 			noteCell.value = `• ${note}`;
-			noteCell.font = { name: 'Aptos', size: 8, color: { argb: 'FF43596E' } };
+			noteCell.font = { name: 'Aptos', size: 8, color: workbookColor(BRAND.slate) };
 			noteCell.alignment = { wrapText: true, vertical: 'top' };
 			sheet.getRow(finalRow).height = 28;
 		}

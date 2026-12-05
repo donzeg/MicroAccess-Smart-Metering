@@ -67,7 +67,16 @@ describeWhenPostgres('Phase 1 PostgreSQL startup', () => {
         '0005_operational_snapshots',
         '0006_provider_transaction_archive',
         '0007_provider_transaction_sync_state',
-        '0008_tariff_versions'
+        '0008_tariff_versions',
+        '0009_aedc_bills',
+        '0010_tariff_209_50_correction',
+        '0011_prepaid_test_purchases',
+        '0012_prepaid_live_purchases',
+        '0013_customer_portal',
+        '0014_customer_manual_transfers',
+        '0015_customer_portal_operations',
+        '0016_customer_portal_branding',
+        '0017_administration'
       ]);
     } finally {
       await pool.end();

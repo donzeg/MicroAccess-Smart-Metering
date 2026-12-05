@@ -56,7 +56,20 @@ const MIGRATIONS: MigrationDefinition[] = [
   {
     id: '0010_tariff_209_50_correction',
     fileName: 'tariff_209_50_correction.postgres.ddl'
-  }
+  },
+  {
+    id: '0011_prepaid_test_purchases',
+    fileName: 'prepaid_test_purchases.postgres.ddl'
+  },
+  {
+    id: '0012_prepaid_live_purchases',
+    fileName: 'prepaid_live_purchases.postgres.ddl'
+  },
+  { id: '0013_customer_portal', fileName: 'customer_portal.postgres.ddl' },
+  { id: '0014_customer_manual_transfers', fileName: 'customer_manual_transfers.postgres.ddl' },
+  { id: '0015_customer_portal_operations', fileName: 'customer_portal_operations.postgres.ddl' },
+  { id: '0016_customer_portal_branding', fileName: 'customer_portal_branding.postgres.ddl' },
+  { id: '0017_administration', fileName: 'administration.postgres.ddl' }
 ];
 
 export const createPgPool = (): Pool => {

@@ -2,18 +2,20 @@
 
 ## Current rule
 
-All provider writes are disabled. The authenticated account may advertise
+Provider writes are disabled by default. The authenticated account may advertise
 create, edit, message or unsafe-command capabilities, but those flags do not
-authorize MSM to use them.
+authorize MSM to use them. The controlled prepaid pilot supports one
+explicitly approved SteamaCo credit for the configured customer and meter.
 
-The application currently exposes read-only evidence and a non-executable
-payment-test preparation response. It does not provide a browser or API action
-that can post a SteamaCo payment, change provider configuration, send a message
-or operate a meter.
+The pilot simulates the transfer and submits a real `PAY` entry with an
+`MSM-TEST-` reference. MSM excludes these test entries from cash collections,
+retains the provider transaction and resulting balance for audit, and uses
+read-only ledger checks to resolve uncertain outcomes. The simulation and
+live-test registers keep their own receipts.
 
 ## Payment test gate
 
-Before one controlled `PAY` test can be implemented and separately authorized:
+Before executing a controlled `PAY` test:
 
 1. name the SteamaCo customer ID and test owner;
 2. capture the live starting balance;

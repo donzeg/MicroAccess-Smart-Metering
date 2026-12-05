@@ -189,7 +189,7 @@ export class PgMeterArchiveRepository implements MeterArchiveRepository {
          AND usage_kwh IS NOT NULL
          AND usage_kwh >= 0
        ORDER BY interval_start ASC,
-         CASE source_kind WHEN 'meter_directive' THEN 0 ELSE 1 END ASC`,
+         CASE source_kind WHEN 'meter_directive' THEN 0 ELSE 1 END ASC, recorded_at DESC`,
       [PROVIDER, providerMeterId, from, to]
     );
     return result.rows.map((row) => ({

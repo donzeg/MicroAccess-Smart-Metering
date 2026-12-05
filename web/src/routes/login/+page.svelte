@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { LockKeyhole, RadioTower, ShieldCheck } from '@lucide/svelte';
+	import { RadioTower, ShieldCheck } from '@lucide/svelte';
 	import type { PageProps } from './$types';
 
 	let { form }: PageProps = $props();
@@ -26,7 +26,13 @@
 
 	<section class="form-panel">
 		<form method="POST">
-			<div class="form-icon"><LockKeyhole size={23} /></div>
+			<img
+				class="corporate-logo"
+				src="/brand/microaccess-login-logo.webp"
+				width="744"
+				height="249"
+				alt="MicroAccess, ICT Solutions Provider"
+			/>
 			<p class="eyebrow">Staff access</p>
 			<h2>Welcome back</h2>
 			<p class="intro">Use your MicroAccess operations account to continue.</p>
@@ -64,8 +70,8 @@
 		justify-content: space-between;
 		padding: clamp(2rem, 5vw, 5rem);
 		background:
-			radial-gradient(circle at 78% 18%, rgba(123, 189, 232, 0.38), transparent 34%),
-			linear-gradient(145deg, var(--navy) 0%, #062f56 58%, var(--blue) 100%);
+			radial-gradient(circle at 78% 18%, color-mix(in srgb, var(--blue-accent) 30%, transparent), transparent 43%),
+			linear-gradient(145deg, var(--nav-surface) 0%, var(--nav-surface) 48%, var(--action-hover) 100%);
 		color: white;
 	}
 
@@ -73,25 +79,30 @@
 	.brand-mark { display: grid; width: 2.8rem; height: 2.8rem; place-items: center; border-radius: 0.85rem; background: rgba(255,255,255,.12); color: var(--sky); }
 	.brand strong, .brand span { display: block; }
 	.brand strong { font-size: 1rem; }
-	.brand span { margin-top: .1rem; color: var(--pale); font-size: .72rem; letter-spacing: .06em; text-transform: uppercase; }
+	.brand span { margin-top: .1rem; color: var(--nav-text); font-size: .72rem; letter-spacing: .06em; text-transform: uppercase; }
 	.brand-copy { max-width: 38rem; }
 	.eyebrow { margin: 0 0 .75rem; color: var(--sky); font-size: .72rem; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
 	h1 { max-width: 34rem; margin: 0; font-size: clamp(2.4rem, 5vw, 4.8rem); letter-spacing: -.05em; line-height: .98; }
-	.brand-copy > p:last-child { max-width: 34rem; margin: 1.4rem 0 0; color: var(--pale); font-size: 1rem; line-height: 1.75; }
-	.security-note { display: flex; max-width: 35rem; align-items: flex-start; gap: .7rem; color: var(--pale); font-size: .78rem; line-height: 1.5; }
+	.brand-copy > p:last-child { max-width: 34rem; margin: 1.4rem 0 0; color: var(--nav-text); font-size: 1rem; line-height: 1.75; }
+	.security-note { display: flex; max-width: 35rem; align-items: flex-start; gap: .7rem; color: var(--nav-text); font-size: .78rem; line-height: 1.5; }
 	.security-note :global(svg) { flex: 0 0 auto; color: var(--sky); }
 
 	.form-panel { display: grid; place-items: center; padding: 2rem; background: var(--canvas); }
 	form { width: min(100%, 27rem); padding: clamp(1.8rem, 4vw, 2.8rem); border: 1px solid var(--line); border-radius: 1.5rem; background: var(--surface); box-shadow: var(--shadow-lg); }
-	.form-icon { display: grid; width: 3rem; height: 3rem; margin-bottom: 1.4rem; place-items: center; border-radius: .9rem; background: var(--pale-blue); color: var(--blue); }
+	.corporate-logo {
+		display: block;
+		width: min(15.5rem, 100%);
+		height: auto;
+		margin: -.45rem 0 .8rem -.62rem;
+	}
 	form .eyebrow { color: var(--blue); }
 	h2 { margin: 0; color: var(--navy); font-size: 2rem; letter-spacing: -.04em; }
 	.intro { margin: .55rem 0 1.6rem; color: var(--text-muted); font-size: .88rem; }
 	label { display: grid; gap: .45rem; margin-top: 1rem; color: var(--navy); font-size: .78rem; font-weight: 750; }
 	input { width: 100%; box-sizing: border-box; padding: .82rem .9rem; border: 1px solid var(--line); border-radius: .72rem; background: var(--surface-soft); color: var(--navy); font: inherit; outline: none; }
-	input:focus { border-color: var(--sky); box-shadow: 0 0 0 3px rgba(123, 189, 232, .22); }
+	input:focus { border-color: var(--blue-accent); }
 	button { width: 100%; margin-top: 1.45rem; padding: .9rem 1rem; border: 0; border-radius: .75rem; background: var(--action); color: white; font: inherit; font-size: .84rem; font-weight: 800; cursor: pointer; }
-	button:hover { background: var(--navy); }
+	button:hover { background: var(--action-hover); }
 	small { display: block; margin-top: 1rem; color: var(--text-muted); font-size: .69rem; line-height: 1.5; text-align: center; }
 	.error { margin: 0 0 1rem; padding: .72rem .8rem; border: 1px solid #f4c8ca; border-radius: .7rem; background: #fff1f2; color: #a52a32; font-size: .78rem; }
 

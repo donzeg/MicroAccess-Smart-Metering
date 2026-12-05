@@ -47,9 +47,9 @@
 	.bar-track { position: relative; height: 100%; overflow: hidden; border-radius: .35rem .35rem .18rem .18rem; background: repeating-linear-gradient(to top, var(--line-soft) 0, var(--line-soft) 1px, transparent 1px, transparent 25%); }
 	.bar-track.missing-source { border: 1px dashed var(--line); background: repeating-linear-gradient(135deg, transparent 0, transparent 7px, var(--line-soft) 7px, var(--line-soft) 10px); }
 	.bar { position: absolute; bottom: 0; width: 100%; overflow: hidden; border-radius: .35rem .35rem .15rem .15rem; box-shadow: 0 .2rem .6rem rgba(0,29,57,.12); }
-	.solar { background: linear-gradient(180deg, var(--sky), var(--teal)); }
-	.grid { background: linear-gradient(180deg, var(--blue), var(--nav-surface)); }
-	.generator { background: linear-gradient(180deg, #f4bd6d, var(--generator)); }
+	.solar { background: var(--solar-accent); }
+	.grid { background: var(--blue-accent); }
+	.generator { background: var(--generator); }
 	.zero-mark { position: absolute; right: 10%; bottom: .2rem; left: 10%; height: 3px; border-radius: 999px; background: var(--steel); }
 	.column > span { overflow: hidden; color: var(--navy); font-size: .66rem; font-weight: 800; text-overflow: ellipsis; white-space: nowrap; }
 	.column > small { color: var(--text); font-size: .61rem; font-weight: 650; }

@@ -130,6 +130,7 @@ export const load: PageServerLoad = async ({ cookies, fetch, url }) => {
 		rangeLabel: resolvedPreset?.label ?? 'Custom range',
 		groupingLabel: resolvedPreset?.groupingLabel ?? period,
 		customRange: customRange ?? null,
+		currentHourEnd: new Date(Math.floor(Date.now() / 3_600_000) * 3_600_000).toISOString(),
 		today,
 		error: result.error
 	};

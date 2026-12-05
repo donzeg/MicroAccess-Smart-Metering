@@ -43,6 +43,25 @@ module.exports = {
         ORIGIN: process.env.MSM_PUBLIC_ORIGIN || 'http://100.112.217.3:4173',
         MSM_API_BASE_URL: 'http://127.0.0.1:3000'
       }
+    },
+    {
+      name: 'msm-customer-web',
+      cwd: path.join(projectRoot, 'customer-web'),
+      script: 'build/index.js',
+      interpreter: 'node',
+      exec_mode: 'fork',
+      autorestart: true,
+      watch: false,
+      max_memory_restart: '256M',
+      restart_delay: 3000,
+      time: true,
+      env: {
+        NODE_ENV: 'production',
+        HOST: process.env.MSM_CUSTOMER_HOST || '127.0.0.1',
+        PORT: process.env.MSM_CUSTOMER_PORT || '4273',
+        ORIGIN: process.env.MSM_CUSTOMER_ORIGIN || 'http://127.0.0.1:4273',
+        MSM_API_BASE_URL: 'http://127.0.0.1:3000'
+      }
     }
   ]
 };

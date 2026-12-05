@@ -21,3 +21,9 @@ export const setManagementSession = (
 export const clearManagementSession = (cookies: Cookies, protocol: string): void => {
 	cookies.delete('msm_session', sessionCookieOptions(protocol));
 };
+
+export const clearLegacyCheckoutSessions = (cookies: Cookies, protocol: string): void => {
+  const options = { ...sessionCookieOptions(protocol), path: '/buy-credit' };
+  cookies.delete('msm_prepaid_test', options);
+  cookies.delete('msm_prepaid_live', options);
+};

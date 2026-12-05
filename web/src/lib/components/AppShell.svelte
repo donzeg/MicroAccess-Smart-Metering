@@ -2,6 +2,7 @@
 	import {
 		AlertTriangle,
 		BarChart3,
+		Banknote,
 		BellRing,
 		Building2,
 		CircleDollarSign,
@@ -17,6 +18,7 @@
 		RadioTower,
 		Radar,
 		ReceiptText,
+		ShieldCheck,
 		Sun,
 		SunMedium,
 		Users,
@@ -25,8 +27,8 @@
 	import { navigating } from '$app/state';
 	import { onMount, type Snippet } from 'svelte';
 
-	type NavKey = 'executive' | 'dashboard' | 'intelligence' | 'energy' | 'revenue' | 'aedc' | 'floors' | 'meters' | 'customers' | 'exceptions' | 'alerts' | 'reports';
-	let { active, children }: { active: NavKey; children: Snippet } = $props();
+	type NavKey = 'executive' | 'dashboard' | 'intelligence' | 'energy' | 'revenue' | 'aedc' | 'floors' | 'meters' | 'customers' | 'prepaid' | 'exceptions' | 'alerts' | 'reports' | 'administration';
+	let { active, children, portalOnly = false, allowAdministration = !portalOnly, allowPurchases = true }: { active: NavKey; children: Snippet; portalOnly?: boolean; allowAdministration?:boolean; allowPurchases?:boolean } = $props();
 	let collapsed = $state(false);
 	let mobileNavOpen = $state(false);
 	let theme = $state<'light' | 'dark'>('light');
@@ -61,15 +63,17 @@
 		{ key: 'floors' as const, href: '/floors', label: 'Floor operations', icon: Building2 },
 		{ key: 'meters' as const, href: '/meters', label: 'Meter operations', icon: Gauge },
 		{ key: 'customers' as const, href: '/customers', label: 'Customer accounts', icon: Users },
+		{ key: 'prepaid' as const, href: '/prepaid-purchases', label: 'Prepaid purchases', icon: Banknote },
 		{ key: 'exceptions' as const, href: '/exceptions', label: 'Exceptions', icon: AlertTriangle },
 		{ key: 'alerts' as const, href: '/alerts', label: 'Alerts & notifications', icon: BellRing },
-		{ key: 'reports' as const, href: '/reports', label: 'Reports & analytics', icon: BarChart3 }
+		{ key: 'reports' as const, href: '/reports', label: 'Reports & analytics', icon: BarChart3 },
+		{ key: 'administration' as const, href: '/administration', label: 'Administration', icon: ShieldCheck }
 	];
 </script>
 
 <div class="app-shell" class:collapsed>
 	<header class="mobile-header">
-		<a class="mobile-brand" href="/" aria-label="MicroAccess Smart Metering home">
+		<a class="mobile-brand" href={portalOnly ? (allowPurchases ? '/prepaid-purchases' : '/administration') : '/'} aria-label="MicroAccess Smart Metering home">
 			<span><RadioTower size={19} strokeWidth={1.8} /></span>
 			<strong>MicroAccess <small>Smart Metering</small></strong>
 		</a>
@@ -78,7 +82,7 @@
 
 	<aside id="primary-sidebar" class="sidebar" class:mobile-open={mobileNavOpen}>
 		<div class="brand-row">
-			<a class="brand" href="/" aria-label="MicroAccess Smart Metering home" title={collapsed ? 'MicroAccess Smart Metering' : undefined}>
+			<a class="brand" href={portalOnly ? (allowPurchases ? '/prepaid-purchases' : '/administration') : '/'} aria-label="MicroAccess Smart Metering home" title={collapsed ? 'MicroAccess Smart Metering' : undefined}>
 				<span class="brand-mark"><RadioTower size={22} strokeWidth={1.8} /></span>
 				<span class="brand-copy"><strong>MicroAccess</strong><small>Smart Metering</small></span>
 			</a>
@@ -90,7 +94,7 @@
 
 		<nav aria-label="Primary navigation">
 			<p><span>Workspace</span></p>
-			{#each links as link (link.key)}
+			{#each links.filter(link => link.key === 'administration' ? allowAdministration : link.key === 'prepaid' ? allowPurchases : !portalOnly) as link (link.key)}
 				<a class:active={active === link.key} class:pending={navigating.to?.url.pathname === link.href} href={link.href} aria-current={active === link.key ? 'page' : undefined} aria-busy={navigating.to?.url.pathname === link.href ? 'true' : undefined} title={collapsed ? link.label : undefined} onclick={() => mobileNavOpen = false}>
 					<link.icon size={17} /><span>{link.label}</span>
 					{#if navigating.to?.url.pathname === link.href}<LoaderCircle class="pending-indicator" size={14} />{/if}
@@ -117,23 +121,23 @@
 	.sidebar { position: sticky; top: 0; display: flex; height: 100vh; box-sizing: border-box; flex-direction: column; padding: 1.35rem 1rem; background: var(--nav-surface); color: white; }
 	.brand-row { display: flex; align-items: flex-start; justify-content: space-between; gap: .35rem; }
 	.brand { display: flex; min-width: 0; align-items: center; gap: .72rem; padding: .25rem .35rem 1.5rem; color: white; text-decoration: none; }
-	.brand-mark { display: grid; width: 2.45rem; height: 2.45rem; flex: 0 0 auto; place-items: center; border-radius: .78rem; background: linear-gradient(145deg, var(--blue), var(--teal)); color: white; }
+	.brand-mark { display: grid; width: 2.45rem; height: 2.45rem; flex: 0 0 auto; place-items: center; border-radius: .78rem; background: var(--action); color: white; }
 	.brand strong, .brand small { display: block; }
 	.brand strong { font-size: .88rem; }
-	.brand small { margin-top: .12rem; color: var(--pale); font-size: .62rem; letter-spacing: .07em; text-transform: uppercase; }
+	.brand small { margin-top: .12rem; color: var(--nav-text); font-size: .62rem; letter-spacing: .07em; text-transform: uppercase; }
 	nav p { margin: .9rem .7rem .55rem; color: var(--mist); font-size: .62rem; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
-	nav a { display: flex; align-items: center; gap: .7rem; margin: .2rem 0; padding: .72rem .7rem; border-radius: .72rem; color: #a9c4d6; font-size: .76rem; font-weight: 650; text-decoration: none; }
-	nav a:hover, nav a.active { background: rgba(123, 189, 232, .12); color: white; }
-	nav a.active { box-shadow: inset 3px 0 0 var(--sky); }
+	nav a { display: flex; align-items: center; gap: .7rem; margin: .2rem 0; padding: .72rem .7rem; border-radius: .72rem; color: var(--nav-text); font-size: .76rem; font-weight: 650; text-decoration: none; }
+	nav a:hover { background: color-mix(in srgb, var(--blue-accent) 20%, var(--nav-surface)); color: white; }
+	nav a.active { background: color-mix(in srgb, var(--blue-accent) 39%, var(--nav-surface)); color: white; box-shadow: inset 3px 0 0 var(--blue-accent); }
 	nav a.pending { color: white; pointer-events: none; }
 	:global(.pending-indicator) { margin-left: auto; animation: nav-spin .7s linear infinite; }
 	@keyframes nav-spin { to { transform: rotate(360deg); } }
 	.theme-control { margin-top: auto; }
-	.sign-out { display: flex; width: 100%; align-items: center; gap: .65rem; padding: .72rem .8rem; border: 0; border-radius: .7rem; background: transparent; color: #9cb8cb; font-size: .74rem; font-weight: 700; cursor: pointer; }
+	.sign-out { display: flex; width: 100%; align-items: center; gap: .65rem; padding: .72rem .8rem; border: 0; border-radius: .7rem; background: transparent; color: var(--nav-text); font-size: .74rem; font-weight: 700; cursor: pointer; }
 	.sign-out:hover { background: rgba(255,255,255,.06); color: white; }
-	.theme-control { display: flex; width: 100%; align-items: center; gap: .65rem; margin-bottom: .25rem; padding: .72rem .8rem; border: 0; border-radius: .7rem; background: transparent; color: #9cb8cb; font-size: .72rem; font-weight: 700; cursor: pointer; }
+	.theme-control { display: flex; width: 100%; align-items: center; gap: .65rem; margin-bottom: .25rem; padding: .72rem .8rem; border: 0; border-radius: .7rem; background: transparent; color: var(--nav-text); font-size: .72rem; font-weight: 700; cursor: pointer; }
 	.theme-control:hover { background: rgba(255,255,255,.06); color: white; }
-	.collapse-control { display: grid; width: 1.9rem; height: 1.9rem; flex: 0 0 auto; place-items: center; margin-top: .48rem; border: 1px solid rgba(189,216,233,.15); border-radius: .55rem; background: rgba(255,255,255,.05); color: #a9c4d6; cursor: pointer; }
+	.collapse-control { display: grid; width: 1.9rem; height: 1.9rem; flex: 0 0 auto; place-items: center; margin-top: .48rem; border: 1px solid rgba(189,216,233,.15); border-radius: .55rem; background: rgba(255,255,255,.05); color: var(--nav-text); cursor: pointer; }
 	.collapse-control:hover { color: white; background: rgba(255,255,255,.1); }
 	.collapsed .sidebar { padding-inline: .75rem; }
 	.collapsed .brand-row { display: block; }
@@ -147,9 +151,9 @@
 		.app-shell, .app-shell.collapsed { grid-template-columns: 1fr; }
 		.mobile-header { position: sticky; z-index: 70; top: 0; display: flex; min-height: 4rem; box-sizing: border-box; align-items: center; justify-content: space-between; gap: 1rem; padding: .65rem clamp(1rem, 3vw, 1.5rem); border-bottom: 1px solid rgba(189,216,233,.17); background: var(--nav-surface); box-shadow: 0 .4rem 1.2rem rgba(0,29,57,.14); }
 		.mobile-brand { display: flex; min-width: 0; align-items: center; gap: .65rem; color: white; text-decoration: none; }
-		.mobile-brand > span { display: grid; width: 2.35rem; height: 2.35rem; flex: 0 0 auto; place-items: center; border-radius: .72rem; background: linear-gradient(145deg, var(--blue), var(--teal)); }
+		.mobile-brand > span { display: grid; width: 2.35rem; height: 2.35rem; flex: 0 0 auto; place-items: center; border-radius: .72rem; background: var(--action); }
 		.mobile-brand strong { overflow: hidden; font-size: .86rem; text-overflow: ellipsis; white-space: nowrap; }
-		.mobile-brand small { display: block; margin-top: .08rem; color: var(--pale); font-size: .58rem; font-weight: 500; letter-spacing: .06em; text-transform: uppercase; }
+		.mobile-brand small { display: block; margin-top: .08rem; color: var(--nav-text); font-size: .58rem; font-weight: 500; letter-spacing: .06em; text-transform: uppercase; }
 		.mobile-header > button, .mobile-close { display: grid; width: 2.75rem; height: 2.75rem; flex: 0 0 auto; place-items: center; padding: 0; border: 1px solid rgba(189,216,233,.2); border-radius: .72rem; background: rgba(255,255,255,.07); color: white; cursor: pointer; }
 		.sidebar { position: fixed; z-index: 100; top: 0; left: 0; width: min(20rem, 86vw); height: 100dvh; overflow-y: auto; transform: translateX(-105%); transition: transform .22s ease; box-shadow: var(--shadow-lg); }
 		.sidebar.mobile-open { transform: translateX(0); }

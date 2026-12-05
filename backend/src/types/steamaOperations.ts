@@ -377,9 +377,29 @@ export interface SteamaEnergyMixPairComparison {
 export interface SteamaSourceTopology {
   gridSourceIncludesGenerator: boolean;
   generatorSeparatelyMetered: boolean;
-  sharedSupplyLabel: 'AEDC / generator supply' | 'AEDC grid';
+  generatorMeterStatus: 'unconfigured' | 'awaiting_first_reading' | 'reporting';
+  sharedSupplyLabel: 'AEDC / generator supply' | 'AEDC grid' | 'Conventional supply';
   state: 'shared_aedc_generator_meter' | 'separate_aedc_and_generator_meters' | 'aedc_only';
   externalAedcReconciliation: 'unavailable_while_shared' | 'ready_for_md_meter_comparison';
+}
+
+export interface SteamaSourcePower {
+  readings: {
+    role: 'solar_source' | 'grid_source';
+    meterNumber: string;
+    name: string;
+    cadenceMinutes: number;
+    sample: { measuredAt: string; powerKw: number } | null;
+    status: 'available' | 'missing' | 'unavailable';
+  }[];
+}
+
+export interface SteamaEnergyMixHour {
+  from: string;
+  to: string;
+  solarKwh: number | null;
+  gridKwh: number | null;
+  generatorKwh: number | null;
 }
 
 export interface SteamaEnergyMix {
@@ -424,6 +444,8 @@ export interface SteamaEnergyMix {
   };
   sourceMeters: SteamaEnergyMixSourceMeter[];
   buckets: SteamaEnergyMixBucket[];
+  /** Recorded readings for the final reporting day. Older retained snapshots may omit this. */
+  hourlyProfile?: SteamaEnergyMixHour[];
   warnings: string[];
 }
 
@@ -554,6 +576,10 @@ export interface SteamaCustomerTransaction {
 }
 
 export interface SteamaCustomerDetail extends SteamaCustomerSummary {
+  dataSource: {
+    retrievedAt: string;
+    status: 'live' | 'cached' | 'provider_unavailable';
+  };
   meters: Array<{
     providerId: string;
     meterNumber: string;

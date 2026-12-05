@@ -3,11 +3,14 @@ import type { FastifyInstance } from 'fastify';
 import { env } from '../config/env.js';
 
 export const registerHealthRoutes = async (app: FastifyInstance): Promise<void> => {
+  const prepaidLivePilotEnabled = Boolean(app.steamaOperationsService && env.storageMode === 'postgres' &&
+    env.prepaidTestCustomerId && env.prepaidTestMeterNumber && env.prepaidLiveApproval);
+  const providerCreditEnabled = (env.operationMode === 'legacy_prototype' && env.steamaEnabled) || prepaidLivePilotEnabled;
   app.get('/health', async () => ({
     status: 'ok',
     service: 'msm-backend',
     operationMode: env.operationMode,
-    providerMutationsEnabled: env.operationMode === 'legacy_prototype' && env.steamaEnabled
+    providerMutationsEnabled: providerCreditEnabled
   }));
 
   app.get(
@@ -31,7 +34,8 @@ export const registerHealthRoutes = async (app: FastifyInstance): Promise<void> 
       providerReadOnlyIntegrationConfigured: env.operationMode === 'phase1_read_only' && env.steamaEnabled,
       localMeterArchiveEnabled:
         env.operationMode === 'phase1_read_only' && env.storageMode === 'postgres' && env.meterArchiveSyncEnabled,
-      providerCreditEnabled: env.operationMode === 'legacy_prototype' && env.steamaEnabled,
+      providerCreditEnabled,
+      prepaidLivePilotEnabled,
       providerDirectivesEnabled: false
     })
   );

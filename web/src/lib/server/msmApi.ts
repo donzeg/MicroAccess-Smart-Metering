@@ -1,3 +1,4 @@
+import type { SourcePower } from '#lib/types.js';
 import type {
 	CustomerDetail,
 	AedcBill,
@@ -16,7 +17,7 @@ import type {
 	RevenueAnalysis
 } from '#lib/types.js';
 
-const apiBaseUrl = (): string => (process.env.MSM_API_BASE_URL ?? 'http://127.0.0.1:3000').replace(/\/$/, '');
+export const apiBaseUrl = (): string => (process.env.MSM_API_BASE_URL ?? 'http://127.0.0.1:3000').replace(/\/$/, '');
 
 interface ApiResult<T> {
 	ok: boolean;
@@ -37,11 +38,12 @@ const safeJson = async (response: Response): Promise<Record<string, unknown>> =>
 export const managementLogin = async (
 	fetcher: typeof fetch,
 	username: string,
-	password: string
+	password: string,
+	portalStaff = false
 ): Promise<ApiResult<{ token: string; tokenType: string }>> => {
 	let response: Response;
 	try {
-		response = await fetcher(`${apiBaseUrl()}/api/v1/auth/login`, {
+		response = await fetcher(apiBaseUrl() + (portalStaff ? '/api/v1/ops/customer-portal/login' : '/api/v1/auth/login'), {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
 			body: JSON.stringify({ username, password, role: 'management' })
@@ -121,13 +123,15 @@ const loadProtectedResource = async <T>(
 	fetcher: typeof fetch,
 	token: string,
 	path: string,
-	fallbackMessage: string
+	fallbackMessage: string,
+	body?: unknown
 ): Promise<ApiResult<T>> => {
 	let response: Response;
 	try {
-		response = await fetcher(`${apiBaseUrl()}${path}`, {
-			headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' }
-		});
+		const headers = { Authorization: `Bearer ${token}`, Accept: 'application/json' };
+		response = await fetcher(`${apiBaseUrl()}${path}`, body === undefined
+			? { headers }
+			: { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 	} catch {
 		return { ok: false, status: 503, data: null, error: { code: 'backend_unavailable', message: 'The MSM service is not available yet.' } };
 	}
@@ -173,8 +177,11 @@ export const loadMeterUsageReport = (
 	);
 };
 
-export const loadCustomer = (fetcher: typeof fetch, token: string, providerId: string) =>
-	loadProtectedResource<CustomerDetail>(fetcher, token, `/api/v1/ops/steama/customers/${providerId}`, 'The customer account could not be loaded.');
+export const loadCustomer = (fetcher: typeof fetch, token: string, providerId: string, forceRefresh = false) =>
+	loadProtectedResource<CustomerDetail>(fetcher, token, `/api/v1/ops/steama/customers/${providerId}${forceRefresh ? '?refresh=true' : ''}`, 'The customer account could not be loaded.');
+
+export const loadSourcePower = (fetcher: typeof fetch, token: string) =>
+  loadProtectedResource<SourcePower>(fetcher, token, '/api/v1/ops/steama/source-power', 'Power readings are temporarily unavailable.');
 
 export const loadEnergyMix = (
 	fetcher: typeof fetch,
@@ -330,3 +337,78 @@ export const recordAedcBill = async (
 	}
 	return { ok: true, status: response.status, data: payload as unknown as AedcBill, error: null };
 };
+
+interface CustomerPurchaseRegister {
+  emailEnabled: boolean;
+  paymentsEnabled: boolean;
+  paidTodayKobo: number;
+  creditedTodayKobo: number;
+  waitingForCredit: number;
+  purchases: {
+    id: string;
+    reference: string;
+    digitalNumber: string;
+    meterNumber: string;
+    email: string;
+    customerName: string;
+    amountKobo: number;
+    tariffKobo: number;
+    state: 'awaiting_payment' | 'payment_reported' | 'payment_closed' | 'payment_review' | 'paid' | 'posting' | 'credit_review' | 'credited' | 'refund_hold';
+    method: 'manual_transfer' | 'paystack';
+    payerName: string | null;
+    transferReference: string | null;
+    transferAccount: { bankName: string; accountName: string; accountNumber: string } | null;
+    verifiedBy: string | null;
+    paymentReportedAt: string | null;
+    paidAt: string | null;
+    creditedAt: string | null;
+    paystackId: string | null;
+    providerTransactionId: string | null;
+    balanceAfter: string | null;
+    pendingApproval: boolean;
+    reviewReason: string | null;
+    instruction: string | null;
+    createdAt: string;
+  }[];
+  meters: {
+    digitalNumber: string;
+    meterNumber: string;
+    email: string;
+    customerName: string;
+    verifiedAt: string | null;
+    active: boolean;
+    occupancyFrom: string;
+    occupancyTo: string | null;
+  }[];
+}
+
+export const administration = <T>(fetcher: typeof fetch, token: string, path: string, body?: object) =>
+  loadProtectedResource<T>(fetcher,token,'/api/v1/ops/administration'+path,'Administration is temporarily unavailable.',body);
+
+export const portalOperations = <T>(fetcher: typeof fetch, token: string, path: string, data?: object) =>
+  loadProtectedResource<T>(fetcher, token, '/api/v1/ops/customer-portal' + path, 'Customer operations are temporarily unavailable.', data);
+
+export const loadCustomerPurchaseRegister = (fetcher: typeof fetch, token: string, query = '') =>
+  loadProtectedResource<CustomerPurchaseRegister>(
+    fetcher, token, '/api/v1/ops/customer-portal/register' + query, 'The customer purchase register is unavailable.'
+  );
+
+export const issueCustomerMeter = (fetcher: typeof fetch, token: string, assignment: { digitalNumber: string; meterNumber: string; email: string; moveIn?: string }) =>
+  loadProtectedResource<{ digitalNumber: string }>(
+    fetcher, token, '/api/v1/ops/customer-portal/meters', 'The meter assignment could not be issued.', assignment
+  );
+
+export const recheckCustomerPurchase = (fetcher: typeof fetch, token: string, id: string) =>
+  loadProtectedResource<{ scheduled: boolean }>(
+    fetcher, token, '/api/v1/ops/customer-portal/orders/' + encodeURIComponent(id) + '/check',
+    'The purchase could not be checked.', {}
+  );
+
+export const approveCustomerTransfer = (fetcher: typeof fetch, token: string, id: string, receipt: {
+  amountKobo: number;
+  reference: string;
+  bankReceiptVerified: boolean;
+}) => loadProtectedResource<{ approved: boolean; pendingApproval?: boolean }>(
+  fetcher, token, '/api/v1/ops/customer-portal/orders/' + encodeURIComponent(id) + '/approve-transfer',
+  'The bank transfer could not be approved.', receipt
+);

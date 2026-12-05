@@ -48,6 +48,24 @@ describe('SteamaIntelligenceService', () => {
     expect(request.mock.calls.every(([call]) => !['POST', 'PUT', 'PATCH', 'DELETE'].includes(String((call as { method?: string }).method ?? 'GET')))).toBe(true);
   });
 
+  it('keeps each evidence window separate and shares concurrent requests for the same window', async () => {
+    const operations = { getOverview: vi.fn().mockResolvedValue(overview) } as unknown as SteamaOperationsService;
+    const request = vi.fn().mockResolvedValue({ results: [] });
+    const service = new SteamaIntelligenceService({ request }, operations, 60_000);
+
+    const [weekly, concurrent] = await Promise.all([service.getSnapshot(false, 7), service.getSnapshot(false, 7)]);
+    const quarterly = await service.getSnapshot(false, 90);
+    const cached = await service.getSnapshot(false, 7);
+    const windowLength = ({ from, to }: { from: string; to: string }) =>
+      (Date.parse(to) - Date.parse(from)) / 86_400_000;
+
+    expect(concurrent).toBe(weekly);
+    expect(windowLength(weekly.dataSource.range)).toBe(7);
+    expect(windowLength(quarterly.dataSource.range)).toBe(90);
+    expect(cached.dataSource).toMatchObject({ range: weekly.dataSource.range, cached: true });
+    expect(operations.getOverview).toHaveBeenCalledTimes(2);
+  });
+
   it('prepares but never executes a controlled payment test', async () => {
     const operations = { getOverview: vi.fn().mockResolvedValue(overview) } as unknown as SteamaOperationsService;
     const service = new SteamaIntelligenceService({ request: vi.fn() }, operations);

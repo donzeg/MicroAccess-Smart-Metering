@@ -5,6 +5,85 @@ import { InMemoryTariffRepository } from '../../src/repositories/inMemoryTariffR
 import { SteamaOperationsService } from '../../src/services/steamaOperationsService.js';
 
 describe('SteamaOperationsService', () => {
+  it('returns the newest signed kW readings for the two site sources and preserves the timestamp on provider failure', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-05T10:30:00Z'));
+    let failGrid = false;
+    const request = vi.fn().mockImplementation(async ({ path }: { path: string }) => {
+      if (path === '/meters/') return { results: [
+        { id: 10, reference: 'GRID-10', name: 'Grid bulk', site_name: 'Na-Aka Hub' },
+        { id: 11, reference: 'SOLAR-11', name: 'Solar bulk', site_name: 'Na-Aka Hub' },
+        { id: 12, reference: 'GRID-12', name: 'Grid bulk', site_name: 'Another site' },
+        { id: 13, reference: 'GEN-13', name: 'Generator bulk', site_name: 'Na-Aka Hub' }
+      ] };
+      if (path === '/meters/10/metrics/PACT/readings/') {
+        if (failGrid) throw new Error('temporarily unavailable');
+        return { results: [
+          { timestamp: '2026-12-05T10:25:00Z', reading: '5400' },
+          { timestamp: '2026-12-05T10:20:00Z', reading: 0 },
+          { timestamp: '2026-12-05T11:00:00Z', reading: 9000 }
+        ] };
+      }
+      if (path === '/meters/11/metrics/PACT/readings/') return [
+        { timestamp: '2026-12-05T10:24:00Z', reading: -35 }
+      ];
+      return { results: [] };
+    });
+    try {
+      const service = new SteamaOperationsService({ request });
+      const power = await service.getSourcePower();
+      expect(power.readings.map(({ sample }) => sample)).toEqual([
+        { measuredAt: '2026-12-05T10:25:00.000Z', powerKw: 5.4 },
+        { measuredAt: '2026-12-05T10:24:00.000Z', powerKw: -0.035 }
+      ]);
+      await service.getSourcePower();
+      expect(request.mock.calls.filter(([entry]) => entry.path.includes('/metrics/'))).toHaveLength(2);
+      now.mockReturnValue(Date.parse('2026-12-05T10:31:00Z'));
+      failGrid = true;
+      const after = await service.getSourcePower();
+      expect(after.readings[0]).toMatchObject({ status: 'unavailable', sample: power.readings[0].sample });
+    } finally { now.mockRestore(); }
+  });
+
+  it('archives five-minute source readings, sums complete hours and excludes partial hours from matched readings', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-05T04:30:00Z'));
+    const start = Date.parse('2026-12-05T00:00:00Z');
+    const readings = Array.from({ length: 23 }, (_, index) => ({
+      timestamp: new Date(start + (index + 1) * 300_000 + 10_000).toISOString(),
+      data: { usage_amount: 0.125 }
+    }));
+    const prior = { timestamp: '2026-12-05T00:00:05Z', data: { usage_amount: 4 } };
+    const duplicate = { timestamp: '2026-12-05T00:05:01Z', data: { usage_amount: 99 } };
+    const request = vi.fn().mockImplementation(async ({ path }: { path: string }) => {
+      if (path === '/meters/') return { results: [
+        { id: 10, reference: '0308000187523', name: 'Grid bulk', site_name: 'Na-Aka Hub' }
+      ] };
+      if (path === '/meters/10/directives/') return { results: [prior, duplicate, ...readings] };
+      return { results: [] };
+    });
+    try {
+      const archive = new InMemoryMeterArchiveRepository();
+      await archive.upsertReadings(Array.from({ length: 25 }, (_, index) => ({
+        meterId:'10', meterNumber:'0308000187523', customerId:null, customerName:null,
+        timestamp:new Date(start + index*300_000+10_000).toISOString(), intervalStart:null,
+        readingKwh:100 + index*0.125, usageKwh:null, anomalous:false, source:'utility_reading' as const
+      })));
+      const service = new SteamaOperationsService({ request }, 60_000, {
+        meterArchiveRepository: archive, gridSourceIncludesGenerator: false,
+        sourceReadingCadences: [{ meterNumber: '0308000187523', minutes: 5, from: '2026-12-05T00:00:00Z' }]
+      });
+      const result = await service.getEnergyMix('hourly', true, { from: '2026-12-05', to: '2026-12-05' });
+      const hour = (from: string) => result.hourlyProfile?.find(row => row.from === from);
+      expect(hour('2026-12-04T23:00:00.000Z')?.gridKwh).toBe(4);
+      expect(hour('2026-12-05T00:00:00.000Z')?.gridKwh).toBe(1.5);
+      expect(hour('2026-12-05T01:00:00.000Z')?.gridKwh).toBeNull();
+      expect(result.summary.gridKwh).toBe(7);
+      expect(result.summary.registerRecoveredKwh).toBe(0.12);
+      const stored = await archive.listUsageIntervals('10', new Date(start).toISOString(), new Date(start + 3_600_000).toISOString());
+      expect(stored).toHaveLength(12);
+      expect(stored.every(row => row.usageKwh === 0.125)).toBe(true);
+    } finally { now.mockRestore(); }
+  });
+
   it('normalizes live provider records without treating relay state as connectivity', async () => {
     const request = vi.fn().mockImplementation(({ path }: { path: string }) => {
       if (path === '/meters/') {
@@ -313,6 +392,37 @@ describe('SteamaOperationsService', () => {
     expect(customer.warnings.join(' ')).toContain('negative account balance');
   });
 
+  it('refreshes stale customer data and identifies the last balance when the provider fails', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-04T07:00:00Z'));
+      let balance = 211_025.37;
+      const request = vi.fn().mockImplementation(async ({ path }: { path: string }) =>
+        path === '/customers/10/' ? { id: 10, account_balance: balance } : []);
+      const service = new SteamaOperationsService({ request }, 60_000, {
+        meterArchiveRepository: new InMemoryMeterArchiveRepository()
+      });
+
+      expect((await service.getCustomer('10')).dataSource.status).toBe('live');
+      balance = 201_449.12;
+      expect((await service.getCustomer('10')).accountBalance).toBe(211_025.37);
+      vi.setSystemTime(new Date('2026-12-04T07:02:00Z'));
+      expect(await service.getCustomer('10')).toMatchObject({
+        accountBalance: 201_449.12,
+        dataSource: { status: 'live', retrievedAt: '2026-12-04T07:02:00.000Z' }
+      });
+      balance = 201_000;
+      expect((await service.getCustomer('10', true)).accountBalance).toBe(201_000);
+      request.mockRejectedValue(new Error('provider_unreachable'));
+      expect(await service.getCustomer('10', true)).toMatchObject({
+        accountBalance: 201_000,
+        dataSource: { status: 'provider_unavailable', retrievedAt: '2026-12-04T07:02:00.000Z' }
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('derives a usable kWh balance from a positive Naira balance when the provider returns zero kWh', async () => {
     const request = vi.fn().mockImplementation(({ path }: { path: string }) => {
       if (path === '/meters/') return Promise.resolve({ count: 0, results: [] });
@@ -514,7 +624,101 @@ describe('SteamaOperationsService', () => {
         gridKwh: 10,
         matchedIntervals: 1
       });
+      expect(result.hourlyProfile?.at(-3)).toMatchObject({
+        solarKwh: 50, gridKwh: null, generatorKwh: null
+      });
+      expect(result.hourlyProfile?.at(-2)).toMatchObject({
+        from: '2026-11-12T07:00:00.000Z',
+        to: '2026-11-12T08:00:00.000Z',
+        solarKwh: 90,
+        gridKwh: 10,
+        generatorKwh: null
+      });
+      expect(result.hourlyProfile?.at(-1)).toMatchObject({ solarKwh: null, gridKwh: null });
       expect(result.summary.totalKwh).toBe(150);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('tracks a relocated generator independently without adding its readings to shared supply', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-04T10:15:00Z'));
+      let reporting = false;
+      const readings = (entries: [string, number][]) => entries.map(([timestamp, usage_amount]) =>
+        ({ timestamp, data: { usage_amount } }));
+      const request = vi.fn().mockImplementation(async ({ path }: { path: string }) => {
+        if (path === '/meters/') return [
+          { id: 1, reference: '1001', name: 'Solar meter' },
+          { id: 2, reference: '1002', name: 'Grid meter' },
+          { id: 3, reference: '1003', name: 'GEN Bulk Meter', latest_meter_reading_timestamp: reporting
+            ? '2026-12-04T10:00:00Z' : '2026-12-04T07:01:00Z' }
+        ];
+        if (path === '/customers/' || path === '/sites/') return [];
+        if (path === '/meters/1/directives/') return readings([['2026-12-03T12:00:00Z', 50], ['2026-12-04T10:00:00Z', 7]]);
+        if (path === '/meters/2/directives/') return readings([['2026-12-03T12:00:00Z', 70], ['2026-12-04T10:00:00Z', 11]]);
+        if (path === '/meters/3/directives/') {
+          const older: [string, number] = ['2026-12-04T07:01:00Z', 300];
+          return readings(reporting
+            ? [older, ['2026-12-04T09:00:00Z', 200], ['2026-12-04T10:00:00Z', 5]]
+            : [older]);
+        }
+        throw new Error(`unexpected_path:${path}`);
+      });
+      const archive = new InMemoryMeterArchiveRepository();
+      const storeRegister = (timestamp: string, readingKwh: number) => archive.upsertReadings([{
+        timestamp, readingKwh, meterId: '3', meterNumber: '1003', source: 'utility_reading',
+        intervalStart: null, usageKwh: null, anomalous: false, customerId: null, customerName: null
+      }]);
+      await storeRegister('2026-12-04T07:01:00.000Z', 500);
+      const service = new SteamaOperationsService({ request }, 60_000, {
+        meterArchiveRepository: archive,
+        commissioningEpochAt: '2026-12-03T23:00:00.000Z',
+        relocatedGenerator: { meterNumber: '1003', effectiveFrom: '2026-12-04T07:02:00Z' }
+      });
+      const range = { from: '2026-12-04', to: '2026-12-04' };
+      const waiting = await service.getEnergyMix('hourly', true, range);
+      expect(waiting.sourceTopology.generatorMeterStatus).toBe('awaiting_first_reading');
+      expect(waiting.hourlyProfile?.at(-1)?.generatorKwh).toBeNull();
+      const dedicated = new SteamaOperationsService({ request }, 60_000, {
+        meterArchiveRepository: archive,
+        dedicatedGridFrom: '2026-12-03T23:00:00Z',
+        relocatedGenerator: { meterNumber: '1003', effectiveFrom: '2026-12-04T07:02:00Z' }
+      });
+      const dedicatedWaiting = await dedicated.getEnergyMix('hourly', true, range);
+      expect(dedicatedWaiting.sourceTopology).toMatchObject({
+        gridSourceIncludesGenerator: false, sharedSupplyLabel: 'AEDC grid', generatorMeterStatus: 'awaiting_first_reading'
+      });
+      expect(dedicatedWaiting.summary).toMatchObject({ totalKwh: 18, matchedIntervals: 1 });
+
+      reporting = true;
+      await storeRegister('2026-12-04T09:00:00.000Z', 700);
+      const result = await service.getEnergyMix('hourly', true, range);
+      expect(result.sourceTopology).toMatchObject({
+        gridSourceIncludesGenerator: true, generatorMeterStatus: 'reporting'
+      });
+      expect(result.sourceMeters.find((meter) => meter.providerId === '3')).toMatchObject({
+        role: 'generator_source', observedIntervals: 1, recordedUsageKwh: 5, registerRecoveredKwh: 0
+      });
+      expect(result.hourlyProfile?.at(-2)?.generatorKwh).toBeNull();
+      expect(result.hourlyProfile?.at(-1)).toMatchObject({ solarKwh: 7, gridKwh: 11, generatorKwh: 5 });
+      expect(result.summary).toMatchObject({
+        totalKwh: 18, generatorKwh: 0, matchedIntervals: 1,
+        solarVsGenerator: { solarKwh: 7, companionKwh: 5, totalKwh: 12 }
+      });
+      const mixed = await dedicated.getEnergyMix('daily', true, { from: '2026-12-03', to: '2026-12-04' });
+      expect(mixed.sourceTopology).toMatchObject({
+        gridSourceIncludesGenerator: false, sharedSupplyLabel: 'Conventional supply'
+      });
+      expect(mixed.summary).toMatchObject({
+        totalKwh: 143, gridKwh: 81, generatorKwh: 5,
+        solarVsGrid: { companionKwh: 11, solarKwh: 7 },
+        solarVsGenerator: { companionKwh: 5, solarKwh: 7 }
+      });
+      const historic = await dedicated.getEnergyMix('daily', true, { from: '2026-12-03', to: '2026-12-03' });
+      expect(historic.sourceTopology.gridSourceIncludesGenerator).toBe(true);
+      expect(historic.summary).toMatchObject({ totalKwh: 120, generatorKwh: 0 });
     } finally {
       vi.useRealTimers();
     }
@@ -554,7 +758,9 @@ describe('SteamaOperationsService', () => {
         throw new Error(`unexpected_path:${path}`);
       });
 
-      const result = await new SteamaOperationsService({ request }, 60_000).getEnergyMix(
+      const result = await new SteamaOperationsService({ request }, 60_000, {
+        gridSourceIncludesGenerator: false
+      }).getEnergyMix(
         'daily',
         false,
         { from: '2026-11-10', to: '2026-11-10' }
@@ -566,6 +772,12 @@ describe('SteamaOperationsService', () => {
         timezone: 'Africa/Lagos'
       });
       expect(result.buckets).toHaveLength(1);
+      expect(result.hourlyProfile).toHaveLength(24);
+      expect(result.hourlyProfile?.slice(8, 11)).toEqual([
+        { from: '2026-11-10T07:00:00.000Z', to: '2026-11-10T08:00:00.000Z', solarKwh: 90, gridKwh: 10, generatorKwh: 0 },
+        { from: '2026-11-10T08:00:00.000Z', to: '2026-11-10T09:00:00.000Z', solarKwh: 60, gridKwh: 0, generatorKwh: 40 },
+        { from: '2026-11-10T09:00:00.000Z', to: '2026-11-10T10:00:00.000Z', solarKwh: null, gridKwh: null, generatorKwh: null }
+      ]);
       expect(result.summary).toMatchObject({
         solarKwh: 150,
         gridKwh: 10,
@@ -605,6 +817,52 @@ describe('SteamaOperationsService', () => {
         sharedSupplyLabel: 'AEDC grid',
         externalAedcReconciliation: 'ready_for_md_meter_comparison'
       });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('returns a valid empty Today window before the first Lagos hour is complete', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-27T23:22:00Z'));
+
+    try {
+      const request = vi.fn().mockImplementation(({ path }: { path: string }) => {
+        if (path === '/meters/') {
+          return Promise.resolve({
+            count: 2,
+            results: [
+              { id: 1, reference: 'SOLAR', name: 'Solar source', offline_duration_status: 'Online' },
+              { id: 2, reference: 'GRID', name: 'Grid source', offline_duration_status: 'Online' }
+            ]
+          });
+        }
+        if (path === '/customers/' || path === '/sites/') return Promise.resolve({ count: 0, results: [] });
+        throw new Error(`unexpected_path:${path}`);
+      });
+
+      const result = await new SteamaOperationsService({ request }, 60_000).getEnergyMix(
+        'hourly',
+        false,
+        { from: '2026-11-28', to: '2026-11-28' }
+      );
+
+      expect(result.range).toEqual({
+        from: '2026-11-27T23:00:00.000Z',
+        to: '2026-11-27T23:00:00.000Z',
+        timezone: 'Africa/Lagos'
+      });
+      expect(result.summary).toMatchObject({
+        totalKwh: 0,
+        expectedIntervals: 0,
+        matchedIntervals: 0,
+        targetStatus: 'no_data'
+      });
+      expect(result.sourceMeters).toHaveLength(2);
+      expect(result.buckets).toEqual([]);
+      expect(result.hourlyProfile).toEqual([]);
+      expect(result.warnings[0]).toContain('No completed hourly interval exists yet');
+      expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ path: '/meters/1/directives/' }));
     } finally {
       vi.useRealTimers();
     }
@@ -692,6 +950,7 @@ describe('SteamaOperationsService', () => {
       expect(result.sourceTopology).toEqual({
         gridSourceIncludesGenerator: true,
         generatorSeparatelyMetered: false,
+        generatorMeterStatus: 'unconfigured',
         sharedSupplyLabel: 'AEDC / generator supply',
         state: 'shared_aedc_generator_meter',
         externalAedcReconciliation: 'unavailable_while_shared'

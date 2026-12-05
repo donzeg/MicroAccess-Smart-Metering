@@ -51,7 +51,7 @@
 		<section class="dashboard-grid">
 			<article class="panel">
 				<div class="heading"><div><p>Communications health</p><h2>Meter freshness distribution</h2></div><a href="/meters">Open meter register</a></div>
-				<HorizontalBarChart items={overview.freshnessDistribution} accent="linear-gradient(90deg, var(--blue), var(--sky))" />
+				<HorizontalBarChart items={overview.freshnessDistribution} accent="linear-gradient(90deg, var(--blue), var(--blue-accent))" />
 			</article>
 
 			<article class="panel source-panel">

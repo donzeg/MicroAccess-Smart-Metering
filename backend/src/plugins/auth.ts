@@ -1,3 +1,5 @@
+import type { Pool } from 'pg';
+import { getStaffAccess } from '../administration/access.js';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import fp from 'fastify-plugin';
 import jwt from 'jsonwebtoken';
@@ -16,9 +18,9 @@ declare module 'fastify' {
   }
 }
 
-const isAuthRole = (value: unknown): value is AuthRole => value === 'management' || value === 'customer';
+const isAuthRole = (value: unknown): value is AuthRole => value === 'management' || value === 'customer' || value === 'portal_staff';
 
-export const authPlugin = fp(async (app: import('fastify').FastifyInstance): Promise<void> => {
+export const authPlugin = fp(async (app:import('fastify').FastifyInstance,options:{pool?:Pool|null}):Promise<void> => {
   app.decorate('verifyJwt', async (request: FastifyRequest, reply: FastifyReply) => {
     const authorization = request.headers.authorization;
     if (!authorization?.startsWith('Bearer ')) {
@@ -50,6 +52,7 @@ export const authPlugin = fp(async (app: import('fastify').FastifyInstance): Pro
       request.user = {
         sub,
         role,
+        sessionVersion: typeof decoded.sessionVersion === 'string' ? decoded.sessionVersion : undefined,
         customerId: typeof customerId === 'string' ? customerId : undefined
       };
     } catch {
@@ -60,9 +63,12 @@ export const authPlugin = fp(async (app: import('fastify').FastifyInstance): Pro
   app.decorate('requireRoles', (roles: AuthRole[]) => {
     return async (request: FastifyRequest, reply: FastifyReply) => {
       const role = request.user?.role;
-      if (!role || !roles.includes(role)) {
-        await reply.code(403).send({ message: 'Forbidden' });
+      if (role && roles.includes(role)) return;
+      if (role==='portal_staff' && roles.includes('management') && options.pool) {
+        const access=await getStaffAccess(options.pool,request);
+        if (access?.owner && access.sites===null) return;
       }
+      await reply.code(403).send({ message: 'Forbidden' });
     };
   });
 });

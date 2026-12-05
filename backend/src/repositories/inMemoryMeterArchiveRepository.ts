@@ -82,10 +82,11 @@ export class InMemoryMeterArchiveRepository implements MeterArchiveRepository {
           reading.intervalStart !== null &&
           reading.usageKwh !== null &&
           reading.intervalStart >= from &&
-          reading.intervalStart < to
+          reading.intervalStart < to && reading.usageKwh >= 0
       )
       .sort((left, right) =>
-        (left.source === 'utility_reading' ? 0 : 1) - (right.source === 'utility_reading' ? 0 : 1)
+        (left.source === 'utility_reading' ? 0 : 1) - (right.source === 'utility_reading' ? 0 : 1) ||
+        left.timestamp.localeCompare(right.timestamp)
       );
     for (const reading of ordered) {
       byInterval.set(reading.intervalStart!, {

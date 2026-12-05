@@ -6,6 +6,21 @@ const start = new Date('2026-01-01T00:00:00.000Z').getTime();
 const end = new Date('2027-01-01T00:00:00.000Z').getTime();
 
 describe('recoverUsageFromRegister', () => {
+  it('resumes from the first register on the new wiring and keeps later register movement', () => {
+    const result = recoverUsageFromRegister({
+      intervals: [],
+      registerReadings: [
+        { timestamp: '2026-12-03T22:00:00.000Z', readingKwh: 1000, anomalous: false },
+        { timestamp: '2026-12-04T00:00:00.000Z', readingKwh: 1250, anomalous: false },
+        { timestamp: '2026-12-04T01:00:00.000Z', readingKwh: 1261, anomalous: false }
+      ],
+      rangeStartMs: start,
+      rangeEndMs: end,
+      registerBoundaryMs: Date.parse('2026-12-03T23:00:00.000Z')
+    });
+    expect(result.registerRecoveredKwh).toBe(11);
+  });
+
   it('turns an unreported 17,000 to 21,000 register jump into 4,000 kWh exactly once', () => {
     const result = recoverUsageFromRegister({
       intervals: [],

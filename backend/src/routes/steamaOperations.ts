@@ -164,6 +164,20 @@ export const registerSteamaOperationsRoutes = async (app: FastifyInstance): Prom
   );
 
   app.get(
+    '/api/v1/ops/steama/source-power',
+    { onRequest: [app.verifyJwt, app.requireRoles(['management']), app.rateLimitGuard('reads')] },
+    async (_request, reply) => {
+      reply.header('Cache-Control', 'private, no-store');
+      if (!app.steamaOperationsService) return sendProviderError(null, reply);
+      try {
+        return await app.steamaOperationsService.getSourcePower();
+      } catch (error) {
+        return sendProviderError(error, reply);
+      }
+    }
+  );
+
+  app.get(
     '/api/v1/ops/steama/energy-mix',
     { onRequest: [app.verifyJwt, app.requireRoles(['management']), app.rateLimitGuard('reads')] },
     async (request, reply) => {
@@ -194,7 +208,13 @@ export const registerSteamaOperationsRoutes = async (app: FastifyInstance): Prom
         );
       } catch (error) {
         request.log.error(
-          { errorCode: error instanceof SteamaReadOnlyError ? error.code : 'unknown' },
+          {
+            errorCode: error instanceof SteamaReadOnlyError
+              ? error.code
+              : error instanceof Error
+                ? error.message
+                : 'unknown'
+          },
           'Steama energy mix failed'
         );
         return sendProviderError(error, reply);
@@ -387,8 +407,12 @@ export const registerSteamaOperationsRoutes = async (app: FastifyInstance): Prom
       if (!parsed.success) {
         return reply.code(400).send({ code: 'invalid_customer_id', message: 'Invalid SteamaCo customer identifier.' });
       }
+      const query = overviewQuerySchema.safeParse(request.query);
+      if (!query.success) {
+        return reply.code(400).send({ code: 'invalid_customer_request', message: 'Invalid customer account request.' });
+      }
       try {
-        return await app.steamaOperationsService.getCustomer(parsed.data.providerId);
+        return await app.steamaOperationsService.getCustomer(parsed.data.providerId, query.data.refresh === 'true');
       } catch (error) {
         request.log.error({ errorCode: error instanceof SteamaReadOnlyError ? error.code : 'unknown' }, 'Steama customer lookup failed');
         return sendProviderError(error, reply);

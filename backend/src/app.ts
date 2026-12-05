@@ -1,6 +1,9 @@
+import { setting } from './administration/settings.js';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 
+import { PaystackCustomerGateway, resendPortalEmail, sendCustomerCode } from './customerPortal/integrations.js';
+import { registerCustomerPortal } from './customerPortal/routes.js';
 import { env } from './config/env.js';
 import { validateRuntimeConfiguration } from './config/runtimeValidation.js';
 import { authPlugin } from './plugins/auth.js';
@@ -13,6 +16,7 @@ import type { CustomerMeterRepository, PurchaseAuditLogRepository, PurchaseRepos
 import { PgCustomerMeterRepository } from './repositories/pgCustomerMeterRepository.js';
 import { PgFloorTenancyRepository } from './repositories/pgFloorTenancyRepository.js';
 import { PgMeterArchiveRepository } from './repositories/pgMeterArchiveRepository.js';
+import { PgPrepaidTestRepository } from './repositories/pgPrepaidTestRepository.js';
 import { PgPurchaseAuditLogRepository } from './repositories/pgPurchaseAuditLogRepository.js';
 import { createPgPool, runPgMigrations } from './repositories/pgPool.js';
 import { PgPurchaseRepository } from './repositories/pgPurchaseRepository.js';
@@ -27,6 +31,7 @@ import { registerHealthRoutes } from './routes/health.js';
 import { registerMeterAnalyticsRoutes } from './routes/meterAnalytics.js';
 import { registerMappingRoutes } from './routes/mappings.js';
 import { registerMeterReadingRoutes } from './routes/meterReadings.js';
+import { registerPrepaidTestRoutes } from './routes/prepaidTest.js';
 import { registerPurchaseRoutes } from './routes/purchases.js';
 import { registerSteamaOperationsRoutes } from './routes/steamaOperations.js';
 import { registerSteamaIntelligenceRoutes } from './routes/steamaIntelligence.js';
@@ -100,8 +105,11 @@ export const buildApp = (): FastifyInstance => {
           tariffEffectiveFrom: env.retailTariffEffectiveFrom,
           tariffRepository,
           gridSourceIncludesGenerator: env.gridSourceIncludesGenerator,
+          dedicatedGridFrom: env.dedicatedGridFrom,
+          relocatedGenerator: env.relocatedGenerator,
           commissioningEpochAt: env.commissioningEpochAt,
           meterRegisterBaselines: env.meterRegisterBaselines,
+          sourceReadingCadences: env.sourceReadingCadences,
           floorTenancyRepository: pool
             ? new PgFloorTenancyRepository(pool)
             : new InMemoryFloorTenancyRepository(),
@@ -220,7 +228,7 @@ export const buildApp = (): FastifyInstance => {
     });
   }
 
-  app.register(authPlugin);
+  app.register(authPlugin,{pool});
   app.register(rateLimitPlugin);
   app.register(registerHealthRoutes);
   app.register(registerAuthRoutes);
@@ -228,6 +236,121 @@ export const buildApp = (): FastifyInstance => {
   if (env.operationMode === 'phase1_read_only') {
     app.register(registerSteamaOperationsRoutes);
     app.register(registerSteamaIntelligenceRoutes);
+  }
+  if (pool && steamaOperationsService) {
+    const resendKey = process.env.RESEND_API_KEY?.trim();
+    const sender = process.env.MSM_CUSTOMER_EMAIL_FROM?.trim();
+    const paymentKey = process.env.PAYSTACK_SECRET_KEY?.trim();
+    const publicOrigin = process.env.MSM_CUSTOMER_ORIGIN?.trim();
+    const gateway = process.env.MSM_CUSTOMER_PAYMENTS_ENABLED === 'true' && paymentKey?.startsWith('sk_live_') &&
+      publicOrigin && new URL(publicOrigin).protocol === 'https:'
+      ? new PaystackCustomerGateway(paymentKey, new URL(publicOrigin).origin, process.env.PAYSTACK_WEBHOOK_SIGNING_SECRET?.trim() ?? '')
+      : null;
+    const provider = new SteamaProviderClient({
+      baseUrl: env.steamaBaseUrl, tokenPath: env.steamaTokenPath,
+      username: env.steamaUsername, password: env.steamaPassword,
+      timeoutMs: env.steamaTimeoutMs, requestsPerSecond: env.providerRateLimitRps
+    });
+    const bankName = process.env.MSM_CUSTOMER_TRANSFER_BANK?.trim();
+    const accountName = process.env.MSM_CUSTOMER_TRANSFER_ACCOUNT_NAME?.trim();
+    const accountNumber = process.env.MSM_CUSTOMER_TRANSFER_ACCOUNT_NUMBER?.trim();
+    const manualAccount = bankName && accountName && accountNumber && /^\d{10}$/.test(accountNumber)
+      ? { bankName, accountName, accountNumber }
+      : null;
+    const customerSender = async () => (await setting(pool,'sender',{from:sender ?? ''})).from;
+    app.register(registerCustomerPortal, {
+      pool, jwtSecret: env.jwtSecret, gateway, manualAccount, adminUser: env.appUser,
+      sender: sender ?? null,
+      verifySender: resendKey ? async address => {
+        try {
+          let cursor = '';
+          const domain = address.split('@').at(-1)?.toLowerCase();
+          for (let page = 0; page < 20; page++) {
+            const url = new URL('https://api.resend.com/domains');
+            url.searchParams.set('limit','100');
+            if (cursor) url.searchParams.set('after',cursor);
+            const response = await fetch(url,{headers:{Authorization:'Bearer '+resendKey},
+              signal:AbortSignal.timeout(5000),redirect:'error'});
+            if (!response.ok) return false;
+            const result = await response.json() as {data:{id:string;name:string;status:string}[];has_more:boolean};
+            if (result.data.some(row => row.name.toLowerCase()===domain && row.status==='verified')) return true;
+            if (!result.has_more) return false;
+            cursor = result.data.at(-1)?.id ?? '';
+            if (!cursor) return false;
+          }
+        } catch { return false; }
+        return false;
+      } : undefined,
+      inventory:async () => {
+        const {dataSource,meters,customers}=await steamaOperationsService.getOverview();
+        return {retrievedAt:dataSource.retrievedAt,meters,customers};
+      },
+      notificationEmail: resendKey && sender ? {
+        async send(to,subject,message,id) { return resendPortalEmail(resendKey,await customerSender()).send(to,subject,message,id); },
+        status:resendPortalEmail(resendKey,sender).status
+      } : null,
+      publicOrigin: publicOrigin || null,
+      mailer: resendKey && sender ? async (email, code) => sendCustomerCode(resendKey, await customerSender(), email, code) : null,
+      vending: {
+        meter: async (meterNumber) => {
+          const { customers, meters } = await steamaOperationsService.getOverview();
+          const meter = meters.find((entry) => entry.meterNumber === meterNumber && entry.operationalRole === 'customer_load');
+          const customer = meter && customers.find((entry) => entry.providerId === meter.customerId);
+          if (!customer || customer.assignedMeterNumber !== meterNumber || customer.controlType !== 'AUTOC') return null;
+          return { customerId: customer.providerId, customerName: customer.displayName, siteName: meter?.siteName || customer.siteName };
+        },
+        account: (id) => steamaOperationsService.getCustomer(id, true),
+        readAccount: (id) => steamaOperationsService.getCustomer(id),
+        readMeter: (id) => steamaOperationsService.getMeter(id),
+        history: (id) => steamaOperationsService.getMeterHistory(id),
+        transaction: steamaReadOnlyClient
+          ? (customerId,id) => steamaReadOnlyClient.request({ path: `/customers/${encodeURIComponent(customerId)}/transactions/${encodeURIComponent(id)}/` })
+          : undefined,
+        credit: (id, amount, reference) => provider.submitVerifiedPayment(id, amount, reference)
+      }
+    });
+  }
+  const { prepaidTestCustomerId, prepaidTestMeterNumber } = env;
+  if (pool && steamaOperationsService && prepaidTestCustomerId && prepaidTestMeterNumber) {
+    const checkout = {
+      pilot: { providerCustomerId: prepaidTestCustomerId, meterNumber: prepaidTestMeterNumber },
+      jwtSecret: env.jwtSecret,
+      resolveAccount: async () => {
+        const { customers, meters } = await steamaOperationsService.getOverview();
+        const customer = customers.find((entry) => entry.providerId === prepaidTestCustomerId);
+        const meter = meters.find((entry) => entry.meterNumber === prepaidTestMeterNumber);
+        if (customer?.assignedMeterNumber !== prepaidTestMeterNumber || !customer.energyPrice ||
+          meter?.operationalRole !== 'customer_load' || meter.customerId !== customer.providerId) return null;
+        return {
+          providerCustomerId: customer.providerId,
+          customerName: customer.displayName,
+          meterNumber: prepaidTestMeterNumber,
+          tariffKoboPerKwh: Math.round(customer.energyPrice * 100)
+        };
+      }
+    };
+    app.register(registerPrepaidTestRoutes, { ...checkout, repository: new PgPrepaidTestRepository(pool) });
+    const approval = env.prepaidLiveApproval;
+    const liveProvider = approval ? new SteamaProviderClient({
+      baseUrl: env.steamaBaseUrl,
+      tokenPath: env.steamaTokenPath,
+      username: env.steamaUsername,
+      password: env.steamaPassword,
+      timeoutMs: env.steamaTimeoutMs,
+      requestsPerSecond: env.providerRateLimitRps
+    }) : null;
+    app.register(registerPrepaidTestRoutes, {
+      ...checkout,
+      repository: new PgPrepaidTestRepository(pool, 'live', approval),
+      live: {
+        approval,
+        readAccount: () => steamaOperationsService.getCustomer(prepaidTestCustomerId, true),
+        submit: async (customerId, amountKobo, reference) => {
+          if (!liveProvider) throw new Error('prepaid_live_disabled');
+          await liveProvider.submitVerifiedPayment(customerId, amountKobo, reference);
+        }
+      }
+    });
   }
   if (legacyPrototypeEnabled) {
     app.register(registerMappingRoutes);
