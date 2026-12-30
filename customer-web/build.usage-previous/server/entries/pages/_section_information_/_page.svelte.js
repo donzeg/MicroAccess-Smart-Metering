@@ -1,0 +1,50 @@
+import { d as attr, g as escape_html, i as derived, s as head } from "../../../chunks/server2.js";
+import { a as release, n as developer, r as information } from "../../../chunks/identity.js";
+// ../web/src/lib/product/InformationPage.svelte
+function InformationPage($$renderer, $$props) {
+	$$renderer.component(($$renderer) => {
+		let { section, name, home, customer = false, signedIn = false, supportEmail, supportDesk } = $$props;
+		const product = derived(() => name + " Smart Metering");
+		const title = derived(() => section === "about" ? "About " + product() : section === "privacy" ? "Privacy notice" : section === "terms" ? "Terms of use" : "Support");
+		const serviceLink = derived(() => signedIn ? "/?tab=support" : "/#help");
+		head("fdftr4", $$renderer, ($$renderer) => {
+			$$renderer.title(($$renderer) => {
+				$$renderer.push(`<title>${escape_html(information[section])} | ${escape_html(product())}</title>`);
+			});
+			$$renderer.push(`<meta name="robots" content="noindex"/>`);
+		});
+		$$renderer.push(`<article class="svelte-fdftr4"><a class="back svelte-fdftr4"${attr("href", home)}>← ${escape_html(signedIn ? customer ? "Your meters" : "Staff workspace" : "Sign in")}</a> <header class="svelte-fdftr4"><p class="svelte-fdftr4">${escape_html(section === "about" ? "Version " + release + " · Preview" : product())}</p> <h1 class="svelte-fdftr4">${escape_html(title())}</h1></header> `);
+		if (section === "about") $$renderer.push(`<!--[0--><p class="lead svelte-fdftr4">${escape_html(developer.name)} develops Smart Metering. This installation is configured for ${escape_html(name)} and uses its branding.</p> <section class="svelte-fdftr4"><h2 class="svelte-fdftr4">What the app does</h2> <p class="svelte-fdftr4">Customers can check their meter balance and usage, buy electricity credit, download receipts and follow up on purchases. Staff can monitor meters, investigate alerts and reconcile payments with supplier bills.</p></section> <section class="svelte-fdftr4"><h2 class="svelte-fdftr4">Software developer</h2> <p class="svelte-fdftr4">${escape_html(developer.name)} is a Nigerian technology company that builds operational software and connected systems.</p> <dl class="svelte-fdftr4"><div class="svelte-fdftr4"><dt class="svelte-fdftr4">Company registration</dt><dd class="svelte-fdftr4">${escape_html(developer.registration)}</dd></div> <div class="svelte-fdftr4"><dt class="svelte-fdftr4">Website</dt><dd class="svelte-fdftr4"><a${attr("href", developer.website)} class="svelte-fdftr4">codenova-in.com</a></dd></div> <div class="svelte-fdftr4"><dt class="svelte-fdftr4">Developer enquiries</dt><dd class="svelte-fdftr4"><a${attr("href", "mailto:" + developer.email)} class="svelte-fdftr4">${escape_html(developer.email)}</a></dd></div></dl></section> <section class="svelte-fdftr4"><h2 class="svelte-fdftr4">Help with your account</h2> <p class="svelte-fdftr4">For a meter, balance or payment issue, contact the ${escape_html(name)} service team. <a href="/support" class="svelte-fdftr4">Get support</a></p></section>`);
+		else if (section === "support") {
+			$$renderer.push(`<!--[1--><section class="svelte-fdftr4"><h2 class="svelte-fdftr4">Meter and payment enquiries</h2> <p class="svelte-fdftr4">Contact the ${escape_html(name)} service team about a meter assignment, a balance or a purchase. Include the meter number and, for a payment, the purchase reference and date.</p> `);
+			if (customer) $$renderer.push(`<!--[0--><p class="svelte-fdftr4"><a${attr("href", serviceLink())} class="svelte-fdftr4">${escape_html(signedIn ? "Open a support case" : "Get help signing in")}</a></p>`);
+			else if (supportDesk) $$renderer.push(`<!--[1--><p class="svelte-fdftr4"><a href="/prepaid-purchases?view=support" class="svelte-fdftr4">Open customer support cases</a></p>`);
+			else $$renderer.push(`<!--[-1--><p class="svelte-fdftr4">For access to the staff workspace, contact your ${escape_html(name)} administrator.</p>`);
+			$$renderer.push(`<!--]--> `);
+			if (supportEmail) $$renderer.push(`<!--[0--><p class="svelte-fdftr4"><a${attr("href", "mailto:" + supportEmail)} class="svelte-fdftr4">${escape_html(supportEmail)}</a></p>`);
+			else $$renderer.push("<!--[-1-->");
+			$$renderer.push(`<!--]--></section> <section class="svelte-fdftr4"><h2 class="svelte-fdftr4">Software enquiries</h2> <p class="svelte-fdftr4">For a software issue or an enquiry about using Smart Metering at another site, email <a${attr("href", "mailto:" + developer.email)} class="svelte-fdftr4">${escape_html(developer.email)}</a>. For an issue, include the page name, the time it happened and version ${escape_html(release)}.</p> <p class="svelte-fdftr4">Keep passwords, verification codes and card details private.</p></section>`);
+		} else if (section === "privacy") $$renderer.push(`<!--[2--><p class="lead svelte-fdftr4">This notice explains how ${escape_html(product())} uses information about customers and staff.</p> <section class="svelte-fdftr4"><h2 class="svelte-fdftr4">Information we use</h2> <p class="svelte-fdftr4">The app uses your contact and account details, meter identifiers, site and occupancy records, readings, balances and alerts. It also records purchases, payment references, receipts, support messages and any files you submit.</p> <p class="svelte-fdftr4">For staff, the app records role and site assignments, notification preferences and actions such as approvals or corrections. Sign-in and service logs can include your IP address and the time of a request.</p></section> <section class="svelte-fdftr4"><h2 class="svelte-fdftr4">Why we use it</h2> <p class="svelte-fdftr4">We use these details to verify access, link people to their meters, show usage, credit purchases, send receipts and alerts, resolve disputes and reconcile payments. Activity records help authorised staff investigate errors and protect accounts.</p> <p class="svelte-fdftr4">The app uses session cookies to keep you signed in. The staff portal also saves your theme and navigation preferences in your browser.</p></section> <section class="svelte-fdftr4"><h2 class="svelte-fdftr4">Who receives information</h2> <p class="svelte-fdftr4">${escape_html(name)} staff use the records they need for their assigned work. ${escape_html(developer.name)} develops and supports the software. SteamaCo supplies meter and account information and processes credit requests. When you use Paystack, it handles checkout. Email delivery services receive the address and contents needed to send messages.</p></section> <section class="svelte-fdftr4"><h2 class="svelte-fdftr4">Records and your choices</h2> <p class="svelte-fdftr4">Sign out on shared devices. You can change optional alert settings in your account. Closing a session leaves purchase, meter and support records available for follow-up and reconciliation.</p> <p class="svelte-fdftr4">To request a copy of your information, correct a record, ask about retention or request deletion, contact the ${escape_html(name)} team through <a href="/support" class="svelte-fdftr4">Support</a>. For a privacy question about the software, email <a${attr("href", "mailto:" + developer.email)} class="svelte-fdftr4">${escape_html(developer.email)}</a>.</p> <p class="svelte-fdftr4">You can also raise a concern with the <a href="https://ndpc.gov.ng/" class="svelte-fdftr4">Nigeria Data Protection Commission</a>.</p></section>`);
+		else $$renderer.push(`<!--[-1--><p class="lead svelte-fdftr4">These terms cover use of the ${escape_html(product())} staff and customer portals.</p> <section class="svelte-fdftr4"><h2 class="svelte-fdftr4">Account access</h2> <p class="svelte-fdftr4">Use your own account and access only meters, sites and records you are authorised to manage. Keep login details and verification codes private. Contact your administrator or the service team if you suspect unauthorised access.</p></section> <section class="svelte-fdftr4"><h2 class="svelte-fdftr4">Readings and balances</h2> <p class="svelte-fdftr4">Check the reading time when reviewing a balance. A delayed meter update can affect what the app displays. Where the app estimates remaining energy from credit, the estimate depends on the tariff shown.</p></section> <section class="svelte-fdftr4"><h2 class="svelte-fdftr4">Purchases and refunds</h2> <p class="svelte-fdftr4">Check the meter and amount before paying. Payment confirmation and credit posting can occur at different times. If a purchase is pending, check Purchase history and contact Support before paying again. Keep the purchase and bank references for any review.</p> <p class="svelte-fdftr4">The ${escape_html(name)} service team handles payment disputes, refund requests and meter credit corrections. A bank refund and a meter credit reversal are separate steps.</p></section> <section class="svelte-fdftr4"><h2 class="svelte-fdftr4">Use of the software</h2> <p class="svelte-fdftr4">${escape_html(developer.name)} develops the Smart Metering software. ${escape_html(name)} uses its own branding for this installation. Use the portal for authorised metering activities and protect any records you download. Contact CodeNova for licensing or deployment enquiries.</p> <p class="svelte-fdftr4">For help with an account or questions about these terms, visit <a href="/support" class="svelte-fdftr4">Support</a>. See the <a href="/privacy" class="svelte-fdftr4">Privacy notice</a> for information about personal data.</p></section>`);
+		$$renderer.push(`<!--]--></article>`);
+	});
+}
+// src/routes/[section=information]/+page.svelte
+function _page($$renderer, $$props) {
+	$$renderer.component(($$renderer) => {
+		let { data, params } = $$props;
+		$$renderer.push(`<main class="svelte-1f9ek9x">`);
+		InformationPage($$renderer, {
+			section: params.section,
+			name: data.branding.name,
+			home: "/",
+			customer: true,
+			signedIn: data.unread !== null,
+			supportEmail: data.supportEmail
+		});
+		$$renderer.push(`<!----></main>`);
+	});
+}
+export { _page as default };
+
+//# sourceMappingURL=_page.svelte.js.map

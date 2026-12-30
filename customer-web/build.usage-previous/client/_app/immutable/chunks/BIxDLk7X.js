@@ -1,0 +1,1 @@
+var e={name:`CodeNova Innovations Limited`,registration:`RC 7144941`,website:`https://codenova-in.com`,email:`hello@codenova.cc`},t=`0.1.0`,n={about:`About`,support:`Support`,privacy:`Privacy`,terms:`Terms`};function r(e){return Object.hasOwn(n,e)}export{t as i,n,r,e as t};
