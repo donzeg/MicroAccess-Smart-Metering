@@ -63,6 +63,9 @@ export interface AedcBill {
 }
 
 export interface AedcBillInput {
+	documentId?:string;
+	correction?:{id:string;updatedAt:string;reason:string};
+	history?:{kind:string;date:string;amountKobo:number|null}[];
 	billNumber: string;
 	accountNumber: string;
 	meterNumber: string;
@@ -407,12 +410,68 @@ export interface EnergyMixBucket {
 	solarValueNgn: number;
 	gridValueNgn: number;
 	generatorValueNgn: number;
+	sourceReadings: { solar: boolean; grid: boolean; generator: boolean };
+	unpricedKwh: number;
 	solarPercent: number;
 	gridPercent: number;
 	generatorPercent: number;
 	matchedIntervals: number;
 	expectedIntervals: number;
 	coveragePercent: number;
+}
+
+export interface UsagePerformancePeriod {
+	key: string;
+	label: string;
+	from: string;
+	to: string;
+	sourceKwh: number | null;
+	sourceValueNgn: number | null;
+	solarKwh: number | null;
+	solarValueNgn: number | null;
+	gridKwh: number | null;
+	gridValueNgn: number | null;
+	generatorKwh: number | null;
+	generatorValueNgn: number | null;
+	customerKwh: number | null;
+	customerValueNgn: number | null;
+	differenceKwh: number | null;
+	differenceNgn: number | null;
+	estimatedOperatingProfitNgn: number | null;
+	matchedIntervals: number;
+	expectedIntervals: number;
+	coveragePercent: number;
+	reportingMeters: number;
+	customerIntervals: number;
+	recoveredSourceKwh: number;
+	recoveredCustomerKwh: number;
+	unpricedKwh: number;
+}
+
+export interface UsagePerformance {
+	dataSource: Pick<EnergyMix['dataSource'], 'retrievedAt' | 'cached'>;
+	period: EnergyMixPeriod;
+	range: EnergyMix['range'];
+	sourceTopology: SourceTopology;
+	tariff: { band: string; rates: number[] };
+	summary: UsagePerformancePeriod;
+	buckets: UsagePerformancePeriod[];
+	customerMeters: {
+		providerId: string;
+		meterNumber: string;
+		customerName: string | null;
+		usageKwh: number | null;
+		valueNgn: number | null;
+		observedIntervals: number;
+		status: 'reported' | 'missing' | 'unavailable';
+	}[];
+	usageCharges: {
+		sourceNgn: number | null;
+		customerNgn: number | null;
+		sourceEntries: number;
+		customerEntries: number;
+		unmappedEntries: number;
+	} | null;
 }
 
 export interface EnergyMixSourceMeter {
@@ -461,6 +520,17 @@ export interface SourcePower {
     sample: { measuredAt: string; powerKw: number } | null;
     status: 'available' | 'missing' | 'unavailable';
   }[];
+}
+
+export interface SourceIntervals {
+	from: string;
+	to: string;
+	meters: {
+		providerId: string;
+		meterNumber: string;
+		status: 'available' | 'missing' | 'unavailable';
+		interval: { from: string; to: string; kwh: number; sharedSupply: boolean } | null;
+	}[];
 }
 
 export interface EnergyMixHour {
@@ -814,6 +884,11 @@ export interface SteamaIntelligenceSnapshot {
 		providerReports: Array<{ id: string; name: string; reportType: string; author: string | null }>;
 		providerReportCount: number;
 		invalidPaymentCount: number;
+		invalidPayments: Array<{
+			id: string; customerId: string | null; customerName: string | null; site: string | null;
+			meterNumber: string | null; reference: string | null; provider: string | null;
+			amount: string | null; currency: string | null; reason: string; timestamp: string | null;
+		}>;
 		paymentTransactionCount: number;
 		usageChargeTransactionCount: number;
 	};

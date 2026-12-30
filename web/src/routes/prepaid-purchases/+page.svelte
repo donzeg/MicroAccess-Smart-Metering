@@ -1,14 +1,16 @@
 <script lang="ts">
   import AppShell from '#lib/components/AppShell.svelte';
+  import CollectionsLedger from '#lib/components/CollectionsLedger.svelte';
   import PageHeader from '#lib/components/PageHeader.svelte';
   import PortalOperations from '#lib/components/PortalOperations.svelte';
   import StatusPill from '#lib/components/StatusPill.svelte';
+  import { collectionsQuery } from '#lib/collections.js';
   import { formatDateTime, formatNaira, formatNumber } from '#lib/format.js';
   import type { PageProps } from './$types';
 
   let { data, form }: PageProps = $props();
-  const labels: Record<string,string> = { purchases: 'Purchase register', review: 'Payment review', finance: 'Bank reconciliation',
-    meters: 'Meter assignments', support: 'Support cases', notices: 'Notices', staff: 'Staff access', audit: 'Audit history',
+  const labels: Record<string,string> = { purchases: 'Purchase register', collections: 'Collections ledger', review: 'Payment review', finance: 'Bank reconciliation',
+    meters: 'Meter assignments', staff: 'Staff access', audit: 'Audit history',
     alerts: 'Alerts', refunds: 'Refunds and reversals' };
   const actionFor = (action: string) => '?/' + action + '&view=' + data.view + (data.focused ? '&id=' + data.focused : '');
   const states = {
@@ -45,6 +47,28 @@
   {#if form?.success}<p class="panel" role="status">{form.success}</p>{/if}
   {#if form?.message}<p class="panel error" role="alert">{form.message}</p>{/if}
   {#if data.message}<p class="panel error" role="alert">{data.message}</p>{/if}
+  {#if data.view === 'collections'}
+    <section class="panel ledger-filter" aria-label="Collections date filter">
+      <form method="GET" class="filter">
+        <input type="hidden" name="view" value="collections" />
+        <label>From (optional)<input type="date" name="from" value={data.range.from ?? ''} max={data.today} /></label>
+        <label>To<input type="date" name="to" value={data.range.to} max={data.today} required /></label>
+        <button type="submit">Apply dates</button>
+      </form>
+      <nav aria-label="Collections date shortcuts">
+        <a href={'?view=collections&from=' + data.today + '&to=' + data.today}>Today</a>
+        <a href="?view=collections">All dates</a>
+        {#if data.workspace?.access.owner}
+          <a href={'/reports?report=collections_ledger&' + collectionsQuery(data.range) + (data.range.from ? '' : '&from=')}>Reports &amp; exports</a>
+        {/if}
+      </nav>
+    </section>
+    {#if data.collections}
+      <CollectionsLedger ledger={data.collections}
+        pageHref={(page) => '?view=collections&' + collectionsQuery(data.range, String(page))}
+        bankHref={data.views.includes('finance') ? '?view=finance&date=' + data.range.to : undefined} />
+    {/if}
+  {/if}
   {#if data.register && data.view !== 'meters'}
     <section class="panel" aria-labelledby="purchase-register">
       <div class="heading">
@@ -63,6 +87,9 @@
         <div><dt>Payments confirmed today · WAT</dt><dd>{formatNaira(data.register.paidTodayKobo / 100)}</dd></div>
         <div><dt>Credit posted today · WAT</dt><dd>{formatNaira(data.register.creditedTodayKobo / 100)}</dd></div>
         <div><dt>Paid orders awaiting credit</dt><dd>{formatNumber(data.register.waitingForCredit)}</dd></div>
+        {#if data.view === 'purchases' && data.collections}
+          <div><dt>Confirmed collections · All dates</dt><dd><strong>{formatNaira(data.collections.summary.grossKobo / 100)}</strong> · <a href="?view=collections">View ledger</a></dd></div>
+        {/if}
       </dl>
       {#if !visible.length}<p>{data.view === 'review' ? 'No purchases need review.' : 'No purchases match this view.'}</p>{/if}
       {#each visible as order (order.id)}
@@ -163,8 +190,8 @@
         </div>
       {/each}
     </section>
-  {:else if data.workspace}
-    <PortalOperations view={data.view} workspace={data.workspace} finance={data.finance} alerts={data.alerts} thread={data.thread} />
+  {:else if data.workspace && data.view !== 'collections'}
+    <PortalOperations view={data.view} workspace={data.workspace} finance={data.finance} alerts={data.alerts} />
   {/if}
 </AppShell>
 
@@ -172,23 +199,26 @@
   .tabs { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem; margin: 0 0 .8rem; }
   .tabs a { border: 1px solid var(--line); border-radius: .55rem; padding: .5rem .65rem; background: var(--surface); color: var(--text); text-decoration: none; }
   .tabs a[aria-current] { border-color: var(--action); color: var(--navy); font-weight: 750; }
-  .filter { display: flex; gap: .5rem; align-items: end; }
+  .filter { display: flex; gap: .5rem; align-items: end; flex-wrap: wrap; }
+  .ledger-filter, .ledger-filter nav { display: flex; gap: .75rem; align-items: end; flex-wrap: wrap; }
+  .ledger-filter nav { padding-block: .6rem; }
+  .ledger-filter nav a, .totals a { color: var(--blue); font-weight: 700; }
   .panel { padding: 1rem; margin-bottom: .8rem; border: 1px solid var(--line); border-radius: .9rem; background: var(--surface); box-shadow: var(--shadow-sm); }
   .heading, .status, summary, .assignment { display: flex; justify-content: space-between; gap: .7rem; align-items: center; flex-wrap: wrap; }
   h2 { margin: 0; color: var(--navy); font-size: 1.05rem; }
-  p, small, dt, label { color: var(--text-muted); font-size: .8rem; }
+  p, small, dt, label { color: var(--text-muted); font-size: var(--type-small); }
   small { display: block; }
   details, .assignment { border-top: 1px solid var(--line-soft); padding: .7rem 0; }
   details:first-of-type { margin-top: .6rem; }
   summary { cursor: pointer; color: var(--navy); }
   dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; background: var(--surface-soft); padding: .6rem; border-radius: .6rem; overflow-wrap: anywhere; }
-  dd { margin: .1rem 0 0; color: var(--navy); font-size: .85rem; }
+  dd { margin: .1rem 0 0; color: var(--navy); font-size: var(--type-body); }
   .totals { grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); }
   .issue { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12rem,100%), 1fr)); align-items: end; gap: .65rem; margin: .7rem 0; }
   .approval { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr)); align-items: end; gap: .65rem; margin: .7rem 0; }
   label { display: grid; gap: .25rem; }
-  input, select, button { min-height: 2.65rem; border: 1px solid var(--line); border-radius: .57rem; padding: .45rem .6rem; font: inherit; }
-  input, select { background: var(--surface-soft); color: var(--text); width: 100%; }
+  input, select, button { min-height: 2.75rem; border: 1px solid var(--line); border-radius: .57rem; padding: .45rem .6rem; font: inherit; font-size: var(--type-body); }
+  input, select { box-sizing: border-box; background: var(--surface-soft); color: var(--text); width: 100%; }
   .confirmation { display: flex; align-items: center; gap: .4rem; min-height: 2.65rem; }
   .confirmation input { flex: 0 0 auto; width: 1rem; min-height: 1rem; }
   button { color: white; background: var(--action); font-weight: 750; cursor: pointer; }

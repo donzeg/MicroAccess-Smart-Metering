@@ -1,6 +1,6 @@
 import { redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
-import { loadOperationsOverview } from '#lib/server/msmApi.js';
+import { loadOperationsOverview, loadSourceIntervals } from '#lib/server/msmApi.js';
 import { clearManagementSession } from '#lib/server/session.js';
 
 export const load: PageServerLoad = async ({ cookies, fetch, url }) => {
@@ -18,6 +18,9 @@ export const load: PageServerLoad = async ({ cookies, fetch, url }) => {
 
 	return {
 		overview: result.data,
+		sourceIntervals: result.data?.summary.sourceMeters
+			? loadSourceIntervals(fetch, token, forceRefresh).then((response) => response.data).catch(() => null)
+			: null,
 		error: result.error,
 		forceRefresh
 	};

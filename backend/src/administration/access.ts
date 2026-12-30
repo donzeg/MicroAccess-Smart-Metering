@@ -1,7 +1,7 @@
 import type { FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
 
-export const staffRoles = ['owner','admin','payments','approver','operator','support','management','audit'] as const;
+export const staffRoles = ['owner','admin','payments','approver','operator','support','management','audit','revenue_reports'] as const;
 export type StaffRole = typeof staffRoles[number];
 
 export interface StaffAccess {
@@ -22,10 +22,14 @@ export async function getStaffAccess(pool: Pool, request: FastifyRequest): Promi
   if (!user) return null;
   const actor = user.sub.trim().toLowerCase();
   if (user.role === 'management') return { actor, roles: ['owner'], sites: null, owner: true };
-  if (user.role !== 'portal_staff') return null;
+  if (user.role !== 'portal_staff' || !user.sessionVersion) return null;
+  return namedAccess(pool, actor, user.sessionVersion);
+}
+
+export async function namedAccess(pool: Pool, actor: string, version?: string): Promise<StaffAccess | null> {
   const row = (await pool.query<{ permissions: StaffRole[]; sites: string[] | null }>(
     `SELECT permissions,sites FROM msm_portal_staff WHERE username=$1 AND active
-      AND session_version::text=$2`, [actor, user.sessionVersion]
+      AND ($2::text IS NULL OR session_version::text=$2)`, [actor, version]
   )).rows[0];
   return row ? { actor, roles: row.permissions, sites: row.sites, owner: row.permissions.includes('owner') } : null;
 }
@@ -45,7 +49,8 @@ export function staffView(access: StaffAccess) {
     approve: can(access,'approver'),
     buildings: can(access,'operator','admin'),
     support: can(access,'support'),
-    administrators: can(access,'admin','audit','approver','payments','operator','support','management'),
-    management: can(access,'management','audit')
+    administrators: can(access,'admin','audit','approver','payments','operator','support'),
+    executive: can(access,'management'),
+    revenueReports: can(access,'revenue_reports') && access.sites===null
   };
 }

@@ -1,6 +1,7 @@
 import { redirect } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
-import { loadLatestAedcBill, loadRevenueAnalysis } from '#lib/server/msmApi.js';
+import { administration, loadUsagePerformance } from '#lib/server/msmApi.js';
+import type { StaffAccess } from '#lib/administration.js';
 import { clearManagementSession } from '#lib/server/session.js';
 import type { EnergyMixPeriod } from '#lib/types.js';
 
@@ -54,7 +55,8 @@ const legacyPreset = (period: string | null): RevenueRangePreset => {
 	return 'today';
 };
 
-export const load: PageServerLoad = async ({ cookies, fetch, url }) => {
+export const load: PageServerLoad = async ({ cookies, fetch, setHeaders, url }) => {
+	setHeaders({ 'Cache-Control': 'private, no-store' });
 	const token = cookies.get('msm_session');
 	if (!token) redirect(303, '/login');
 
@@ -77,26 +79,26 @@ export const load: PageServerLoad = async ({ cookies, fetch, url }) => {
 			? (requestedPeriod as EnergyMixPeriod)
 			: 'daily'
 		: resolvedPreset?.period ?? 'hourly';
-	const analysisRange = customRange ?? resolvedPreset?.range;
-	const [result, aedcBillResult] = await Promise.all([
-		loadRevenueAnalysis(fetch, token, period, url.searchParams.get('refresh') === 'true', analysisRange),
-		loadLatestAedcBill(fetch, token)
+	const analysisRange = customRange ?? resolvedPreset?.range ?? { from: today, to: today };
+	const [result, session] = await Promise.all([
+		loadUsagePerformance(fetch, token, period, url.searchParams.get('refresh') === 'true', analysisRange),
+		administration<StaffAccess>(fetch,token,'/session')
 	]);
-	if (result.status === 401 || aedcBillResult.status === 401) {
+	if (result.status === 401) {
 		clearManagementSession(cookies, url.protocol);
 		redirect(303, '/login');
 	}
 
 	return {
-		revenue: result.data,
+		access:session.data,
+		usage: result.data,
 		period,
 		preset,
 		rangeLabel: resolvedPreset?.label ?? 'Custom range',
 		groupingLabel: resolvedPreset?.groupingLabel ?? period,
 		customRange: customRange ?? null,
 		today,
-		latestAedcBill: aedcBillResult.data?.bill ?? null,
-		aedcBillError: aedcBillResult.error,
+		analysisRange,
 		error: result.error
 	};
 };

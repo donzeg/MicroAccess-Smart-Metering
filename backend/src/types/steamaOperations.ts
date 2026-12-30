@@ -338,12 +338,68 @@ export interface SteamaEnergyMixBucket {
   solarValueNgn: number;
   gridValueNgn: number;
   generatorValueNgn: number;
+  sourceReadings: { solar: boolean; grid: boolean; generator: boolean };
+  unpricedKwh: number;
   solarPercent: number;
   gridPercent: number;
   generatorPercent: number;
   matchedIntervals: number;
   expectedIntervals: number;
   coveragePercent: number;
+}
+
+export interface UsagePerformancePeriod {
+  key: string;
+  label: string;
+  from: string;
+  to: string;
+  sourceKwh: number | null;
+  sourceValueNgn: number | null;
+  solarKwh: number | null;
+  solarValueNgn: number | null;
+  gridKwh: number | null;
+  gridValueNgn: number | null;
+  generatorKwh: number | null;
+  generatorValueNgn: number | null;
+  customerKwh: number | null;
+  customerValueNgn: number | null;
+  differenceKwh: number | null;
+  differenceNgn: number | null;
+  estimatedOperatingProfitNgn: number | null;
+  matchedIntervals: number;
+  expectedIntervals: number;
+  coveragePercent: number;
+  reportingMeters: number;
+  customerIntervals: number;
+  recoveredSourceKwh: number;
+  recoveredCustomerKwh: number;
+  unpricedKwh: number;
+}
+
+export interface UsagePerformance {
+  dataSource: Pick<SteamaEnergyMix['dataSource'], 'retrievedAt' | 'cached'>;
+  period: EnergyMixPeriod;
+  range: SteamaEnergyMix['range'];
+  sourceTopology: SteamaSourceTopology;
+  tariff: { band: string; rates: number[] };
+  summary: UsagePerformancePeriod;
+  buckets: UsagePerformancePeriod[];
+  customerMeters: {
+    providerId: string;
+    meterNumber: string;
+    customerName: string | null;
+    usageKwh: number | null;
+    valueNgn: number | null;
+    observedIntervals: number;
+    status: 'reported' | 'missing' | 'unavailable';
+  }[];
+  usageCharges: {
+    sourceNgn: number | null;
+    customerNgn: number | null;
+    sourceEntries: number;
+    customerEntries: number;
+    unmappedEntries: number;
+  } | null;
 }
 
 export interface SteamaEnergyMixSourceMeter {
@@ -400,6 +456,17 @@ export interface SteamaEnergyMixHour {
   solarKwh: number | null;
   gridKwh: number | null;
   generatorKwh: number | null;
+}
+
+export interface SteamaSourceIntervals {
+  from: string;
+  to: string;
+  meters: {
+    providerId: string;
+    meterNumber: string;
+    status: 'available' | 'missing' | 'unavailable';
+    interval: { from: string; to: string; kwh: number; sharedSupply: boolean } | null;
+  }[];
 }
 
 export interface SteamaEnergyMix {

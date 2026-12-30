@@ -38,6 +38,8 @@ Every current MSM document uses these labels:
 | [Billing and Payments](product/BILLING_AND_PAYMENTS.md) | Target design | Defines consumption, tariffs, bills, payments, credit and reconciliation |
 | [Active Development Checklist](product/ACTIVE_DEVELOPMENT_CHECKLIST.md) | Active development tracker | Records the current build sequence, field observations and deliberately deferred BOI work |
 | [Implementation Register](product/IMPLEMENTATION_REGISTER.md) | Current repository status | Separates implemented, live-validation-pending, disabled and dependent capabilities |
+| [End-to-End Current-State Assessment](product/END_TO_END_CURRENT_STATE_ASSESSMENT.md) | Repository and architecture assessment, 7 December 2026 | Assesses the current management app, customer portal, backend, tenant boundary, financial workflows, generator telemetry and legacy material |
+| [Multi-Tenant Product Scope](product/MULTI_TENANT_PRODUCT_SCOPE.md) | Proposed future product scope | Defines the organization/site model, energy and financial capabilities, generator telemetry, security boundaries and phased delivery outcomes |
 | [Target Architecture](product/TARGET_ARCHITECTURE.md) | Target design | Defines system boundaries, components, integrations, security and operations |
 | [Delivery Plan](product/DELIVERY_PLAN.md) | Target design | Defines implementation phases and evidence-based release gates |
 | [Phase 0 Readiness Tracker](governance/PHASE_0_READINESS_TRACKER.md) | Active tracker | Separates internal readiness work, decisions and vendor-dependent holds |

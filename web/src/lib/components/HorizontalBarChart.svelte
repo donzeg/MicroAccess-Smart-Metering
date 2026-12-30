@@ -44,12 +44,12 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 1rem;
-		font-size: 0.78rem;
+		font-size: var(--type-small);
 		color: var(--text-muted);
 	}
 
 	.bar-label strong {
-		font-size: 0.84rem;
+		font-size: var(--type-body);
 		color: var(--navy);
 	}
 

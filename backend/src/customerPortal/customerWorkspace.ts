@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { customerPdf, pdfEnergy, pdfMoney, pdfTime } from './customerPdf.js';
 import { assignedMeter, dayMs, dayStart, lagosDay, usageWithin } from './meterViews.js';
 import { customerFacingText, customerOrderView, type CustomerMeter, type CustomerOrder, type CustomerVending } from './orders.js';
+import type { SteamaCustomerDetail } from '../types/steamaOperations.js';
 
 export const validDay = z.iso.date();
 export const digitalNumber = z.string().trim().toUpperCase().regex(/^[A-Z0-9][A-Z0-9-]{3,31}$/);
@@ -24,10 +25,19 @@ const attachment = z.object({
   return { type, file };
 });
 const message = z.object({ message: note, attachment: attachment.optional() });
-const newCase = message.extend({
+export const newCase = message.extend({
   digitalNumber, orderId: z.uuid().optional(), subject: z.string().trim().min(3).max(120)
 });
 const dates = z.object({ from: validDay.optional(), to: validDay.optional() });
+const openPurchaseStates = ['awaiting_payment', 'payment_reported', 'payment_review', 'paid', 'posting', 'credit_review'] as const;
+const purchaseStates = [...openPurchaseStates, 'payment_closed', 'credited', 'refund_hold'] as const;
+const purchaseQuery = dates.extend({
+  meter: digitalNumber.optional(),
+  status: z.enum([...purchaseStates, 'confirmed']).optional(),
+  reference: z.string().trim().max(120).optional(),
+  page: z.coerce.number().int().min(1).max(100_000).default(1)
+});
+const purchasesPerPage = 20;
 const reportQuery = dates.extend({
   group: z.enum(['day', 'week', 'month']).default('day'),
   report: z.enum(['statement', 'usage']).default('statement'),
@@ -50,6 +60,14 @@ function reportPeriod(input: z.infer<typeof dates>) {
   return { start, end, range: { from: lagosDay(start), to: lagosDay(end - 1) } };
 }
 
+function currentBalance(account: SteamaCustomerDetail, meter: CustomerMeter) {
+  if (!meter.active || !assignedMeter(account, meter)) return null;
+  return {
+    amount: account.accountBalance, units: account.energyBalanceKwh, unitsSource: account.energyBalanceSource,
+    tariff: account.energyPrice, retrievedAt: account.dataSource.retrievedAt, sourceAvailable: account.dataSource.status !== 'provider_unavailable'
+  };
+}
+
 export function download(reply: FastifyReply, filename: string, data: Buffer,
   type: string, display: 'inline' | 'attachment' = 'attachment') {
   return reply.header('Cache-Control', 'private, no-store').header('X-Content-Type-Options', 'nosniff')
@@ -58,7 +76,7 @@ export function download(reply: FastifyReply, filename: string, data: Buffer,
 
 export async function caseThread(pool: Pool, id: string) {
   return (await pool.query(`SELECT id,from_staff,message,file_type,created_at FROM msm_portal_case_messages
-    WHERE case_id=$1 ORDER BY created_at,id LIMIT 200`, [id])).rows;
+    WHERE case_id=$1 ORDER BY created_at,id`, [id])).rows;
 }
 
 export async function caseFile(pool: Pool, caseId: string, attachmentId: string) {
@@ -91,6 +109,82 @@ export function registerCustomerWorkspace(app: FastifyInstance, pool: Pool, vend
   const ownCase = async (email: string, id: string) => z.uuid().safeParse(id).success &&
     (await pool.query(`SELECT id FROM msm_portal_cases WHERE id=$1 AND email=$2`, [id,email])).rowCount;
 
+  route('GET', '/meter-overview', async (_request, _reply, email) => {
+    const { rows } = await pool.query<CustomerMeter & {
+      open_order: CustomerOrder | null; last_purchase: CustomerOrder | null;
+      announcements: { title:string; message:string; publishedAt:string; caseId:string|null }[];
+    }>(`
+      SELECT m.*, open_order.payload AS open_order, last_purchase.payload AS last_purchase, announcements.items AS announcements
+      FROM msm_customer_meters m
+      LEFT JOIN LATERAL (
+        SELECT to_jsonb(o) AS payload FROM msm_customer_orders o
+        WHERE o.email=m.email AND o.digital_number=m.digital_number AND o.provider_customer_id=m.provider_customer_id
+          AND o.meter_number=m.meter_number AND o.created_at>=m.occupancy_from AND o.status=ANY($2::text[])
+        ORDER BY (o.status='awaiting_payment') ASC, o.created_at DESC, o.id DESC LIMIT 1
+      ) open_order ON true
+      LEFT JOIN LATERAL (
+        SELECT to_jsonb(o) AS payload FROM msm_customer_orders o
+        WHERE o.email=m.email AND o.digital_number=m.digital_number AND o.provider_customer_id=m.provider_customer_id
+          AND o.meter_number=m.meter_number AND o.created_at>=m.occupancy_from AND o.status='credited'
+          AND NOT EXISTS (SELECT 1 FROM msm_portal_refunds r WHERE r.order_id=o.id
+            AND (r.reversed_at IS NOT NULL OR r.bank_returned_at IS NOT NULL))
+        ORDER BY o.credited_at DESC NULLS LAST, o.created_at DESC, o.id DESC LIMIT 1
+      ) last_purchase ON true
+      LEFT JOIN LATERAL (
+        SELECT COALESCE(jsonb_agg(item ORDER BY item."publishedAt" DESC),'[]') AS items FROM (
+          SELECT c.subject AS title, first_message.message, c.created_at AS "publishedAt", c.id AS "caseId"
+          FROM msm_portal_cases c JOIN LATERAL (
+            SELECT message FROM msm_portal_case_messages WHERE case_id=c.id AND from_staff
+            ORDER BY created_at,id LIMIT 1
+          ) first_message ON true
+          WHERE c.announcement AND c.email=m.email AND c.digital_number=m.digital_number
+            AND c.created_at>=m.occupancy_from
+          UNION ALL
+          SELECT n.title,n.message,n.published_at,NULL FROM msm_portal_notices n
+          JOIN msm_portal_notifications inbox ON inbox.email=m.email AND inbox.event_key='notice/'||n.id
+          WHERE (n.digital_number IS NULL OR n.digital_number=m.digital_number)
+            AND (n.site_name IS NULL OR lower(n.site_name)=lower(m.site_name))
+            AND n.published_at>=m.occupancy_from
+          ORDER BY "publishedAt" DESC LIMIT 5
+        ) item
+      ) announcements ON true
+      WHERE m.email=$1 AND m.active AND m.occupancy_from<=NOW() AND m.verified_at IS NOT NULL`, [email, openPurchaseStates]);
+    const meters = [];
+    for (let start = 0; start < rows.length; start += 4) {
+      const batch = await Promise.all(rows.slice(start, start + 4).map(async (meter) => {
+        const account = await (vending.readAccount ?? vending.account)(meter.provider_customer_id).catch(() => null);
+        return {
+          digitalNumber: meter.digital_number, balance: account ? currentBalance(account, meter) : null,
+          announcements: meter.announcements.map(item => ({
+            ...item, title: customerFacingText(item.title),message: customerFacingText(item.message)
+          })),
+          openOrder: meter.open_order ? { ...customerOrderView(meter.open_order),
+            transferCorrection: meter.open_order.status === 'payment_review' && meter.open_order.review_reason === 'correction' } : null,
+          lastPurchase: meter.last_purchase ? customerOrderView(meter.last_purchase) : null
+        };
+      }));
+      meters.push(...batch);
+    }
+    return { meters };
+  });
+
+  route('GET', '/orders', async (request, reply, email) => {
+    const input = purchaseQuery.safeParse(request.query);
+    if (!input.success || (input.data.from && input.data.to && input.data.from > input.data.to)) {
+      return reply.code(400).send({ message: 'Choose valid purchase filters and a start date on or before the end date.' });
+    }
+    const { meter, status, reference, from, to, page } = input.data;
+    const states = status === 'confirmed' ? ['paid', 'posting'] : status ? [status] : null;
+    const { rows } = await pool.query<CustomerOrder>(`SELECT * FROM msm_customer_orders
+      WHERE email=$1 AND ($2::text IS NULL OR digital_number=$2) AND ($3::text[] IS NULL OR status=ANY($3))
+        AND ($4::text IS NULL OR strpos(lower(reference),lower($4))>0)
+        AND ($5::timestamptz IS NULL OR created_at >= $5) AND ($6::timestamptz IS NULL OR created_at < $6)
+      ORDER BY created_at DESC,id DESC LIMIT $7 OFFSET $8`, [email, meter ?? null, states, reference || null,
+      from ? new Date(dayStart(from)) : null, to ? new Date(dayStart(to) + dayMs) : null,
+      purchasesPerPage + 1, (page - 1) * purchasesPerPage]);
+    return { orders: rows.slice(0, purchasesPerPage).map(customerOrderView), page, hasMore: rows.length > purchasesPerPage };
+  });
+
   route('GET','/meters/:number/activity', async (request, reply, email) => {
     const { number } = request.params as { number: string };
     const meter = await ownMeter(email, number);
@@ -113,10 +207,7 @@ export function registerCustomerWorkspace(app: FastifyInstance, pool: Pool, vend
     ]);
     const occupancyFrom = meter.occupancy_from.getTime();
     const occupancyTo = meter.occupancy_to?.getTime() ?? Infinity;
-    const balance = account && physical && meter.active ? {
-      amount: account.accountBalance, units: account.energyBalanceKwh, unitsSource: account.energyBalanceSource,
-      tariff: account.energyPrice, retrievedAt: account.dataSource.retrievedAt, sourceAvailable: account.dataSource.status !== 'provider_unavailable'
-    } : null;
+    const balance = account ? currentBalance(account, meter) : null;
     const latestReading = reading?.meterNumber === meter.meter_number && reading.customerId === meter.provider_customer_id &&
       reading.lastReadingAt && Date.parse(reading.lastReadingAt) >= meter.occupancy_from.getTime() ? reading.lastReadingAt : null;
     const usage = history?.meter.meterNumber === meter.meter_number
@@ -227,20 +318,31 @@ export function registerCustomerWorkspace(app: FastifyInstance, pool: Pool, vend
     return download(reply, 'microaccess-receipt-' + id + '.pdf', data, 'application/pdf', input.data.display);
   });
 
-  route('GET','/inbox', async (_request, _reply, email) => {
+  route('GET','/inbox', async (request, _reply, email) => {
+    const unreadOnly = (request.query as { view?: string }).view === 'unread';
     const [notices,prefs] = await Promise.all([
-      pool.query('SELECT id,title,message,href,read_at,created_at FROM msm_portal_notifications WHERE email=$1 ORDER BY created_at DESC LIMIT 100',[email]),
+      pool.query(`SELECT id,title,message,href,read_at,created_at FROM msm_portal_notifications
+        WHERE email=$1 AND (NOT $2::boolean OR read_at IS NULL) ORDER BY created_at DESC,id DESC LIMIT 100`, [email,unreadOnly]),
       pool.query('SELECT optional_email,monthly_summary FROM msm_portal_preferences WHERE email=$1',[email])
     ]);
     return { notices: notices.rows.map(item => ({
       ...item, title: customerFacingText(item.title), message: customerFacingText(item.message)
     })), preferences: prefs.rows[0] ?? { optional_email: false, monthly_summary: false } };
   });
+  route('GET', '/inbox/unread', async (_request, _reply, email) => ({
+    unread: (await pool.query<{ unread: number }>(`SELECT count(*)::int AS unread FROM msm_portal_notifications
+      WHERE email=$1 AND read_at IS NULL`, [email])).rows[0].unread
+  }));
   route('POST','/inbox/read', async (request, reply, email) => {
-    const input = z.object({ id: z.uuid() }).safeParse(request.body);
+    const input = z.union([z.object({ id: z.uuid() }), z.object({ all: z.literal(true) })]).safeParse(request.body);
     if (!input.success) return reply.code(400).send({ message: 'Invalid notification.' });
-    await pool.query('UPDATE msm_portal_notifications SET read_at=COALESCE(read_at,NOW()) WHERE id=$1 AND email=$2',[input.data.id,email]);
-    return { saved: true };
+    if ('all' in input.data) {
+      await pool.query('UPDATE msm_portal_notifications SET read_at=NOW() WHERE email=$1 AND read_at IS NULL', [email]);
+      return { saved: true };
+    }
+    const { rows } = await pool.query<{ href: string | null }>(`UPDATE msm_portal_notifications
+      SET read_at=COALESCE(read_at,NOW()) WHERE id=$1 AND email=$2 RETURNING href`, [input.data.id,email]);
+    return { saved: true, href: rows[0]?.href ?? null };
   });
   route('POST','/preferences',async (request, reply, email) => {
     const input = z.object({ optionalEmail: z.boolean(), monthlySummary: z.boolean() }).safeParse(request.body);
@@ -266,8 +368,13 @@ export function registerCustomerWorkspace(app: FastifyInstance, pool: Pool, vend
   }));
   route('GET','/cases/:id', async (request,reply,email) => {
     const { id } = request.params as { id: string };
-    if (!await ownCase(email,id)) return reply.code(404).send({ message: 'Case unavailable.' });
-    return { messages: (await caseThread(pool,id)).map(item =>
+    if (!z.uuid().safeParse(id).success) return reply.code(404).send({ message: 'Case unavailable.' });
+    const detail = (await pool.query(`SELECT id,digital_number,order_id,subject,status,updated_at
+      FROM msm_portal_cases WHERE id=$1 AND email=$2`,[id,email])).rows[0];
+    if (!detail) return reply.code(404).send({ message: 'Case unavailable.' });
+    await pool.query(`UPDATE msm_portal_notifications SET read_at=NOW()
+      WHERE email=$1 AND href='/?tab=support&case='||$2 AND read_at IS NULL`,[email,id]);
+    return { case:detail,messages: (await caseThread(pool,id)).map(item =>
       item.from_staff ? { ...item, message: customerFacingText(item.message) } : item) };
   });
   route('GET','/cases/:id/files/:file', async (request,reply,email) => {
@@ -275,17 +382,35 @@ export function registerCustomerWorkspace(app: FastifyInstance, pool: Pool, vend
     if (!z.uuid().safeParse(file).success || !await ownCase(email,id)) return reply.code(404).send({ message: 'Attachment unavailable.' });
     return sendCaseFile(reply,await caseFile(pool,id,file));
   });
+  // Both customer entry points insert the message and its staff deliveries in one statement.
+  const queueSupportEmail = `
+    , recipients AS (
+      SELECT p.identity,p.revision,s.username,c.assigned_to,c.id AS case_id,a.id AS message_id
+      FROM added a JOIN changed c ON c.id=a.case_id
+      JOIN msm_customer_meters m ON m.digital_number=c.digital_number
+      JOIN msm_portal_staff s ON s.active AND 'support'=ANY(s.permissions)
+        AND (s.sites IS NULL OR lower(m.site_name)=ANY(s.sites))
+      JOIN msm_staff_profiles p ON p.identity='portal_staff:'||s.username AND p.email IS NOT NULL
+    ), queued AS (
+      INSERT INTO msm_staff_delivery(identity,revision,topic,event_key,payload)
+      SELECT identity,revision,'customer_message',message_id::text,
+        jsonb_build_object('caseId',case_id,'messageId',message_id)
+      FROM recipients r
+      WHERE r.username=r.assigned_to OR NOT EXISTS (
+        SELECT 1 FROM recipients a WHERE a.username=r.assigned_to)
+      ON CONFLICT DO NOTHING
+    ) SELECT id FROM changed`;
   route('POST','/cases',async (request,reply,email) => {
     const input = newCase.safeParse(request.body);
     if (!input.success) return reply.code(400).send({ message: 'Enter a subject, message and meter. Attach a PDF, JPEG or PNG up to 480 KB if needed.' });
     const { digitalNumber: number, orderId, subject: title, message: body, attachment: file } = input.data;
-    const { rows } = await pool.query<{ id: string }>(`WITH opened AS (
+    const { rows } = await pool.query<{ id: string }>(`WITH changed AS (
       INSERT INTO msm_portal_cases(email,digital_number,order_id,subject)
       SELECT $1,m.digital_number,$3,$4 FROM msm_customer_meters m WHERE m.digital_number=$2 AND m.email=$1
         AND m.verified_at IS NOT NULL AND ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM msm_customer_orders
-          WHERE id=$3 AND email=$1 AND digital_number=$2)) RETURNING id
+          WHERE id=$3 AND email=$1 AND digital_number=$2)) RETURNING id,digital_number,assigned_to
     ), added AS (INSERT INTO msm_portal_case_messages(case_id,author,from_staff,message,file_type,file_data)
-      SELECT id,$1,false,$5,$6,$7 FROM opened) SELECT id FROM opened`,[email,number,orderId ?? null,title,body,file?.type,file?.file]);
+      SELECT id,$1,false,$5,$6,$7 FROM changed RETURNING id,case_id)${queueSupportEmail}`,[email,number,orderId ?? null,title,body,file?.type,file?.file]);
     if (!rows[0]) return reply.code(404).send({ message: 'Meter or purchase unavailable for this account.' });
     return reply.code(201).send(rows[0]);
   });
@@ -294,10 +419,10 @@ export function registerCustomerWorkspace(app: FastifyInstance, pool: Pool, vend
     const input = message.safeParse(request.body);
     if (!input.success || !z.uuid().safeParse(id).success) return reply.code(400).send({ message: 'Enter a message and a supported attachment, if needed.' });
     const { message: body, attachment: file } = input.data;
-    const result = await pool.query(`WITH updated AS (UPDATE msm_portal_cases SET status='open',updated_at=NOW()
-      WHERE id=$1 AND email=$2 AND status<>'resolved' RETURNING id)
-      INSERT INTO msm_portal_case_messages(case_id,author,from_staff,message,file_type,file_data)
-      SELECT id,$2,false,$3,$4,$5 FROM updated`,[id,email,body,file?.type,file?.file]);
+    const result = await pool.query(`WITH changed AS (UPDATE msm_portal_cases SET status='open',updated_at=NOW()
+      WHERE id=$1 AND email=$2 AND status<>'resolved' RETURNING id,digital_number,assigned_to),
+      added AS (INSERT INTO msm_portal_case_messages(case_id,author,from_staff,message,file_type,file_data)
+      SELECT id,$2,false,$3,$4,$5 FROM changed RETURNING id,case_id)${queueSupportEmail}`,[id,email,body,file?.type,file?.file]);
     if (!result.rowCount) return reply.code(404).send({ message: 'Open case unavailable.' });
     return { saved: true };
   });

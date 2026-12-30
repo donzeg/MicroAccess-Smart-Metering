@@ -1,5 +1,6 @@
 import { redirect } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
+import { daysBefore, formatDateOnly, lagosToday } from '#lib/energyWindow.js';
 import { loadEnergyMix } from '#lib/server/msmApi.js';
 import { clearManagementSession } from '#lib/server/session.js';
 import type { EnergyMixPeriod } from '#lib/types.js';
@@ -15,22 +16,6 @@ interface ResolvedPreset {
 	label: string;
 	groupingLabel: string;
 }
-
-const lagosToday = (): string => {
-	const parts = new Intl.DateTimeFormat('en-CA', {
-		timeZone: 'Africa/Lagos', year: 'numeric', month: '2-digit', day: '2-digit'
-	}).formatToParts(new Date());
-	const value = Object.fromEntries(parts.map((part) => [part.type, part.value]));
-	return `${value.year}-${value.month}-${value.day}`;
-};
-
-const formatDateOnly = (value: Date): string => value.toISOString().slice(0, 10);
-
-const daysBefore = (dateOnly: string, days: number): string => {
-	const value = new Date(`${dateOnly}T00:00:00Z`);
-	value.setUTCDate(value.getUTCDate() - days);
-	return formatDateOnly(value);
-};
 
 const firstDayOfMonthBefore = (dateOnly: string, months: number): string => {
 	const value = new Date(`${dateOnly}T00:00:00Z`);

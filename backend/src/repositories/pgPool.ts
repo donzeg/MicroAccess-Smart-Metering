@@ -69,7 +69,13 @@ const MIGRATIONS: MigrationDefinition[] = [
   { id: '0014_customer_manual_transfers', fileName: 'customer_manual_transfers.postgres.ddl' },
   { id: '0015_customer_portal_operations', fileName: 'customer_portal_operations.postgres.ddl' },
   { id: '0016_customer_portal_branding', fileName: 'customer_portal_branding.postgres.ddl' },
-  { id: '0017_administration', fileName: 'administration.postgres.ddl' }
+  { id: '0017_administration', fileName: 'administration.postgres.ddl' },
+  { id: '0018_customer_payment_confirmation', fileName: 'customer_payment_confirmation.postgres.ddl' },
+  { id: '0019_staff_profiles', fileName: 'staff_profiles.postgres.ddl' },
+  { id: '0020_staff_group_notifications', fileName: 'staff_group_notifications.postgres.ddl' },
+  { id: '0021_financial_reconciliation', fileName: 'financial_reconciliation.postgres.ddl' },
+  { id: '0022_customer_device_sessions', fileName: 'customer_device_sessions.postgres.ddl' },
+  { id: '0023_communications', fileName: 'communications.postgres.ddl' }
 ];
 
 export const createPgPool = (): Pool => {

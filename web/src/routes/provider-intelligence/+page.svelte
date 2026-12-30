@@ -23,6 +23,17 @@
 	let resourcePage = $state(1);
 	let resourcePageSize = $state(9);
 	let snapshot = $derived(data.snapshot);
+	let payments = $derived(snapshot?.energyAndFinance.invalidPayments ?? []);
+	let selectedPayment = $derived(data.payment && data.payment !== 'all' ? data.payment : null);
+	let selected = $derived(payments.find(payment=>payment.id===selectedPayment));
+	let paymentPage = $state(1);
+	let paymentPageSize = $state(10);
+	let visiblePayments = $derived(selectedPayment ? (selected ? [selected] : [])
+		: payments.slice((paymentPage-1)*paymentPageSize,paymentPage*paymentPageSize));
+	let paymentUnavailable = $derived(snapshot?.resources.find(item=>item.key==='invalidPayments')?.state==='unavailable');
+	$effect(()=>{
+		if (data.payment) activeTab='energy';
+	});
 	let onboarding = $derived((snapshot?.onboarding.assessments ?? []).filter((meter) =>
 		readinessFilter === 'all' || (readinessFilter === 'ready' ? meter.readiness === 'ready_for_observation' : meter.readiness === 'needs_attention')
 	));
@@ -47,7 +58,7 @@
 		eyebrow="SteamaCo capability observatory"
 		title="Provider intelligence"
 		description="Read-only visibility across connectivity, onboarding, topology, energy, reports and payment evidence exposed to the MicroAccess tenant."
-		refreshHref={`/provider-intelligence?days=${data.days}&refresh=true`}
+		refreshHref={`/provider-intelligence?days=${data.days}&refresh=true${data.payment ? '&payment='+encodeURIComponent(data.payment) : ''}`}
 	/>
 
 	{#if data.error}
@@ -108,10 +119,51 @@
 			</section>
 		{:else if activeTab === 'energy'}
 			<section id="energy-panel" class="panel tab-panel" role="tabpanel">
+				<header><div><p>SteamaCo</p><h2>Invalid payments</h2></div>
+					{#if selectedPayment}<a href="/provider-intelligence?payment=all">View all payments</a>{/if}
+				</header>
+				{#if paymentUnavailable}
+					<p class="unavailable">Payment records are temporarily unavailable. Refresh to try again.</p>
+				{:else if selectedPayment && !selected}
+					<p class="empty">This payment is no longer in the provider list. Check its status before retrying.</p>
+				{:else if visiblePayments.length}
+					<div class="table-wrap register">
+						<table class="payments">
+							<thead><tr><th>Payment</th><th>Customer & site</th><th>Meter at payment</th><th>Amount</th><th>Reason</th></tr></thead>
+							<tbody>
+								{#each visiblePayments as payment (payment.id)}
+									<tr>
+										<td data-label="Payment"><div>
+											<a href={'/provider-intelligence?payment='+encodeURIComponent(payment.id)}>
+												<strong>{payment.reference || 'Reference unavailable'}</strong>
+											</a>
+											<span>{formatDateTime(payment.timestamp)} {payment.timestamp ? 'WAT' : ''}</span>
+											<span>{payment.provider ?? ''} · {payment.id}</span>
+										</div></td>
+										<td data-label="Customer & site"><div>
+											<strong>{payment.customerName || payment.customerId || 'Customer unknown'}</strong>
+											<span>{payment.site || 'Site unknown'}</span>
+										</div></td>
+										<td data-label="Meter"><div>
+											{#if payment.meterNumber}<strong>{payment.meterNumber}</strong>
+											{:else}<span class="status">Unmatched — needs review</span>{/if}
+										</div></td>
+										<td data-label="Amount"><strong>{payment.amount ? (payment.currency ?? '')+' '+payment.amount : 'Unavailable'}</strong></td>
+										<td data-label="Reason">{payment.reason}</td>
+									</tr>
+								{/each}
+							</tbody>
+						</table>
+					</div>
+					{#if !selectedPayment}
+						<Pagination total={payments.length} page={paymentPage} pageSize={paymentPageSize}
+							onPageChange={(value)=>paymentPage=value} onPageSizeChange={(value)=>{paymentPageSize=value;paymentPage=1;}} />
+					{/if}
+				{:else}<p class="empty">SteamaCo returned no invalid payments.</p>{/if}
 				<header><div><p>Energy and finance</p><h2>Documented time-series evidence</h2></div><span class="section-count">{energySeries.length} evidence series</span></header>
 				<div class="metric-row"><span>PAY transactions</span><strong>{snapshot.energyAndFinance.paymentTransactionCount}</strong></div>
 				<div class="metric-row"><span>Usage-charge transactions</span><strong>{snapshot.energyAndFinance.usageChargeTransactionCount}</strong></div>
-				<div class="metric-row"><span>Invalid payments</span><strong>{snapshot.energyAndFinance.invalidPaymentCount}</strong></div>
+
 				<div class="series-list">
 					{#each pagedEnergySeries as series (series.key)}
 						<div><span>{series.label}</span><strong class={series.state}>{series.state === 'available' ? `${series.pointCount} points` : series.state}</strong></div>
@@ -143,14 +195,18 @@
 </AppShell>
 
 <style>
+	.payments td { overflow-wrap:anywhere; }
+	.payments td a strong, .panel header a { color:var(--blue); text-decoration:underline; }
+	.payments td:last-child { text-transform:capitalize; }
+	.payments td > div { min-width:0; }
 	.state,.panel,.range-bar,.summary-grid article,.workspace-tabs,.warnings{box-sizing:border-box;border:1px solid var(--line);border-radius:1rem;background:var(--surface);box-shadow:var(--shadow-sm)}
-	.state{display:flex;gap:.75rem;padding:1rem;color:var(--danger)}.state strong,.state span{display:block}.state span{margin-top:.2rem;font-size:.68rem}
-	.range-bar{display:flex;align-items:center;gap:1rem;margin-bottom:.75rem;padding:.8rem 1rem}.range-bar>div{margin-right:auto}.range-bar span,.range-bar strong,.range-bar small{display:block}.range-bar span,.range-bar small{color:var(--text-muted);font-size:.58rem}.range-bar strong{color:var(--navy);font-size:.8rem}.range-bar nav{display:flex;gap:.3rem}.range-bar a,.filters button{padding:.42rem .58rem;border:1px solid var(--line);border-radius:.55rem;background:var(--surface);color:var(--text-muted);font-size:.6rem;font-weight:800;text-decoration:none;cursor:pointer}.range-bar a.active,.filters button.active{border-color:var(--sky);background:var(--pale-blue);color:var(--blue)}.range-bar .read-only{display:flex;align-items:center;gap:.32rem;padding:.34rem .52rem;border-radius:999px;background:color-mix(in srgb,var(--success) 10%,transparent);color:var(--success);font-weight:800}
-	.summary-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:.65rem;margin-bottom:.75rem}.summary-grid article{display:flex;min-width:0;gap:.65rem;padding:.85rem;color:var(--blue)}.summary-grid article.warn{color:var(--warning)}.summary-grid span,.summary-grid strong,.summary-grid small{display:block}.summary-grid span{color:var(--text-muted);font-size:.58rem}.summary-grid strong{margin-top:.15rem;color:var(--navy);font-size:1.2rem}.summary-grid strong small{display:inline;font-size:.62rem}.summary-grid small{margin-top:.12rem;color:var(--text-muted);font-size:.54rem}
-	.workspace-tabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:.35rem;margin-bottom:.75rem;padding:.35rem}.workspace-tabs button{display:flex;align-items:center;justify-content:center;min-width:0;gap:.38rem;padding:.65rem .55rem;border:1px solid transparent;border-radius:.7rem;background:transparent;color:var(--text-muted);font:inherit;font-size:.61rem;font-weight:850;cursor:pointer}.workspace-tabs button:hover{background:var(--surface-soft);color:var(--blue)}.workspace-tabs button.active{border-color:var(--sky);background:var(--pale-blue);color:var(--blue);box-shadow:inset 0 -2px 0 var(--sky)}.workspace-tabs button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.workspace-tabs button b{display:inline-grid;min-width:1.3rem;height:1.3rem;place-items:center;padding:0 .25rem;border-radius:999px;background:color-mix(in srgb,currentColor 10%,transparent);font-size:.5rem}
-	.panel{min-width:0;padding:1rem}.tab-panel{margin-bottom:.75rem}.panel header{display:flex;align-items:flex-start;justify-content:space-between;gap:.75rem;margin-bottom:.75rem}.panel header p{margin:0 0 .25rem;color:var(--steel);font-size:.58rem;font-weight:900;letter-spacing:.08em;text-transform:uppercase}.panel h2{margin:0;color:var(--navy);font-size:1rem}.section-count{color:var(--text-muted);font-size:.58rem;font-weight:800}.metric-row,.series-list>div{display:flex;align-items:center;justify-content:space-between;gap:.75rem;padding:.55rem 0;border-top:1px solid var(--line-soft);font-size:.64rem}.metric-row span,.series-list span{color:var(--text-muted)}.metric-row strong,.series-list strong{color:var(--navy);text-align:right}.available{color:var(--success)!important}.empty{color:var(--text-muted)!important}.unavailable{color:var(--danger)!important}.series-list{margin-top:.3rem}
-	.filters{display:flex;flex-wrap:wrap;gap:.3rem}.table-wrap{overflow:auto;border:1px solid var(--line-soft);border-radius:.75rem}table{width:100%;border-collapse:collapse;font-size:.65rem}th{padding:.65rem;background:var(--surface-soft);color:var(--text-muted);font-size:.55rem;text-align:left;text-transform:uppercase;white-space:nowrap}td{padding:.68rem;border-top:1px solid var(--line-soft);color:var(--text);vertical-align:top}td a{color:inherit;text-decoration:none}td strong,td span{display:block}td strong{color:var(--navy)}td span{margin-top:.12rem;color:var(--text-muted);font-size:.56rem}.status{display:inline-block;padding:.22rem .4rem;border-radius:999px;background:color-mix(in srgb,var(--warning) 12%,transparent);color:var(--warning)}.status.good,.chips span.good{color:var(--success)}.chips{display:flex;flex-wrap:wrap;gap:.25rem}.chips span{display:inline-flex;align-items:center;gap:.2rem;margin:0;padding:.22rem .4rem;border-radius:999px;background:var(--surface-soft);color:var(--text-muted);font-size:.52rem}.register{margin-bottom:.75rem}
-	.resource-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.5rem}.resource-grid article{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:.55rem;padding:.7rem;border:1px solid var(--line-soft);border-radius:.7rem}.resource-grid span,.resource-grid strong,.resource-grid code{display:block}.resource-grid span{color:var(--steel);font-size:.5rem;font-weight:900;text-transform:uppercase}.resource-grid strong{margin-top:.12rem;color:var(--navy);font-size:.66rem}.resource-grid code{margin-top:.18rem;color:var(--text-muted);font-size:.5rem;overflow-wrap:anywhere}.resource-grid p{margin:0;font-size:.54rem;font-weight:850;text-transform:uppercase}.resource-grid b{color:var(--navy);font-size:.86rem}.resource-grid.reports article{grid-template-columns:minmax(0,1fr) auto}.read-note{color:var(--text-muted);font-size:.56rem;font-weight:800}.warnings{display:grid;gap:.3rem;margin-top:.75rem;padding:.8rem;color:var(--warning);font-size:.6rem;box-shadow:none}
+	.state{display:flex;gap:.75rem;padding:1rem;color:var(--danger)}.state strong,.state span{display:block}.state span{margin-top:.2rem;font-size: var(--type-meta)}
+	.range-bar{display:flex;align-items:center;gap:1rem;margin-bottom:.75rem;padding:.8rem 1rem}.range-bar>div{margin-right:auto}.range-bar span,.range-bar strong,.range-bar small{display:block}.range-bar span,.range-bar small{color:var(--text-muted);font-size: var(--type-meta)}.range-bar strong{color:var(--navy);font-size: var(--type-small)}.range-bar nav{display:flex;gap:.3rem}.range-bar a,.filters button{padding:.42rem .58rem;border:1px solid var(--line);border-radius:.55rem;background:var(--surface);color:var(--text-muted);font-size: var(--type-meta);font-weight:800;text-decoration:none;cursor:pointer}.range-bar a.active,.filters button.active{border-color:var(--sky);background:var(--pale-blue);color:var(--blue)}.range-bar .read-only{display:flex;align-items:center;gap:.32rem;padding:.34rem .52rem;border-radius:999px;background:color-mix(in srgb,var(--success) 10%,transparent);color:var(--success);font-weight:800}
+	.summary-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:.65rem;margin-bottom:.75rem}.summary-grid article{display:flex;min-width:0;gap:.65rem;padding:.85rem;color:var(--blue)}.summary-grid article.warn{color:var(--warning)}.summary-grid span,.summary-grid strong,.summary-grid small{display:block}.summary-grid span{color:var(--text-muted);font-size: var(--type-meta)}.summary-grid strong{margin-top:.15rem;color:var(--navy);font-size:1.2rem}.summary-grid strong small{display:inline;font-size: var(--type-meta)}.summary-grid small{margin-top:.12rem;color:var(--text-muted);font-size: var(--type-meta)}
+	.workspace-tabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:.35rem;margin-bottom:.75rem;padding:.35rem}.workspace-tabs button{display:flex;align-items:center;justify-content:center;min-width:0;gap:.38rem;padding:.65rem .55rem;border:1px solid transparent;border-radius:.7rem;background:transparent;color:var(--text-muted);font:inherit;font-size: var(--type-meta);font-weight:850;cursor:pointer}.workspace-tabs button:hover{background:var(--surface-soft);color:var(--blue)}.workspace-tabs button.active{border-color:var(--sky);background:var(--pale-blue);color:var(--blue);box-shadow:inset 0 -2px 0 var(--sky)}.workspace-tabs button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.workspace-tabs button b{display:inline-grid;min-width:1.3rem;height:1.3rem;place-items:center;padding:0 .25rem;border-radius:999px;background:color-mix(in srgb,currentColor 10%,transparent);font-size: var(--type-meta)}
+	.panel{min-width:0;padding:1rem}.tab-panel{margin-bottom:.75rem}.panel header{display:flex;align-items:flex-start;justify-content:space-between;gap:.75rem;margin-bottom:.75rem}.panel header p{margin:0 0 .25rem;color:var(--steel);font-size: var(--type-meta);font-weight:900;letter-spacing:.08em;text-transform:uppercase}.panel h2{margin:0;color:var(--navy);font-size:1rem}.section-count{color:var(--text-muted);font-size: var(--type-meta);font-weight:800}.metric-row,.series-list>div{display:flex;align-items:center;justify-content:space-between;gap:.75rem;padding:.55rem 0;border-top:1px solid var(--line-soft);font-size: var(--type-meta)}.metric-row span,.series-list span{color:var(--text-muted)}.metric-row strong,.series-list strong{color:var(--navy);text-align:right}.available{color:var(--success)!important}.empty{color:var(--text-muted)!important}.unavailable{color:var(--danger)!important}.series-list{margin-top:.3rem}
+	.filters{display:flex;flex-wrap:wrap;gap:.3rem}.table-wrap{overflow:auto;border:1px solid var(--line-soft);border-radius:.75rem}table{width:100%;border-collapse:collapse;font-size: var(--type-meta)}th{padding:.65rem;background:var(--surface-soft);color:var(--text-muted);font-size: var(--type-meta);text-align:left;text-transform:uppercase;white-space:nowrap}td{padding:.68rem;border-top:1px solid var(--line-soft);color:var(--text);vertical-align:top}td a{color:inherit;text-decoration:none}td strong,td span{display:block}td strong{color:var(--navy)}td span{margin-top:.12rem;color:var(--text-muted);font-size: var(--type-meta)}.status{display:inline-block;padding:.22rem .4rem;border-radius:999px;background:color-mix(in srgb,var(--warning) 12%,transparent);color:var(--warning)}.status.good,.chips span.good{color:var(--success)}.chips{display:flex;flex-wrap:wrap;gap:.25rem}.chips span{display:inline-flex;align-items:center;gap:.2rem;margin:0;padding:.22rem .4rem;border-radius:999px;background:var(--surface-soft);color:var(--text-muted);font-size: var(--type-meta)}.register{margin-bottom:.75rem}
+	.resource-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.5rem}.resource-grid article{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:.55rem;padding:.7rem;border:1px solid var(--line-soft);border-radius:.7rem}.resource-grid span,.resource-grid strong,.resource-grid code{display:block}.resource-grid span{color:var(--steel);font-size: var(--type-meta);font-weight:900;text-transform:uppercase}.resource-grid strong{margin-top:.12rem;color:var(--navy);font-size: var(--type-meta)}.resource-grid code{margin-top:.18rem;color:var(--text-muted);font-size: var(--type-meta);overflow-wrap:anywhere}.resource-grid p{margin:0;font-size: var(--type-meta);font-weight:850;text-transform:uppercase}.resource-grid b{color:var(--navy);font-size: var(--type-body)}.resource-grid.reports article{grid-template-columns:minmax(0,1fr) auto}.read-note{color:var(--text-muted);font-size: var(--type-meta);font-weight:800}.warnings{display:grid;gap:.3rem;margin-top:.75rem;padding:.8rem;color:var(--warning);font-size: var(--type-meta);box-shadow:none}
 	@media(max-width:1199px){.summary-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.workspace-tabs{display:flex;overflow-x:auto;scrollbar-width:thin}.workspace-tabs button{flex:0 0 10.5rem}.resource-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-	@media(max-width:799px){.range-bar,.panel header{align-items:stretch;flex-direction:column}.range-bar>div{margin-right:0}.range-bar nav{display:grid;grid-template-columns:repeat(3,1fr)}.range-bar a{text-align:center}.summary-grid,.resource-grid{grid-template-columns:1fr}.workspace-tabs button{flex-basis:9.5rem;justify-content:flex-start}.table-wrap{overflow:visible;border:0}table,tbody,tr,td{display:block;width:100%;box-sizing:border-box}thead{display:none}tbody{display:grid;gap:.6rem}tr{border:1px solid var(--line);border-radius:.75rem;overflow:hidden}td{display:grid;grid-template-columns:minmax(7rem,36%) minmax(0,1fr);gap:.5rem}td::before{content:attr(data-label);color:var(--text-muted);font-size:.55rem;font-weight:850;text-transform:uppercase}.empty{display:block}.empty::before{display:none}}
+	@media(max-width:799px){.range-bar,.panel header{align-items:stretch;flex-direction:column}.range-bar>div{margin-right:0}.range-bar nav{display:grid;grid-template-columns:repeat(3,1fr)}.range-bar a{text-align:center}.summary-grid,.resource-grid{grid-template-columns:1fr}.workspace-tabs button{flex-basis:9.5rem;justify-content:flex-start}.table-wrap{overflow:visible;border:0}table,tbody,tr,td{display:block;width:100%;box-sizing:border-box}thead{display:none}tbody{display:grid;gap:.6rem}tr{border:1px solid var(--line);border-radius:.75rem;overflow:hidden}td{display:grid;grid-template-columns:minmax(7rem,36%) minmax(0,1fr);gap:.5rem}td::before{content:attr(data-label);color:var(--text-muted);font-size: var(--type-meta);font-weight:850;text-transform:uppercase}.empty{display:block}.empty::before{display:none}}
 </style>

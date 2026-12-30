@@ -6,7 +6,7 @@
 
 	let { children }: LayoutProps = $props();
 	onMount(() => {
-		const savedTheme = localStorage.getItem('msm_theme');
+		const savedTheme = document.cookie.match(/(?:^|; )msm_theme=(light|dark)/)?.[1] ?? localStorage.getItem('msm_theme');
 		const theme = savedTheme === 'dark' || savedTheme === 'light'
 			? savedTheme
 			: window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
@@ -60,6 +60,9 @@
 		--danger: #b83145;
 		--generator: #ffad32;
 		--surface-soft: #f2f7ff;
+		--type-body: 1rem;
+		--type-small: .9375rem;
+		--type-meta: .875rem;
 		--shadow-sm: 0 6px 18px rgba(0, 29, 70, 0.05);
 		--shadow-lg: 0 24px 70px rgba(0, 29, 70, 0.13);
 	}
@@ -90,27 +93,18 @@
 		--shadow-lg: 0 24px 70px rgba(0, 0, 0, .32);
 	}
 
-	:global(html) { scroll-behavior: smooth; }
-	:global(body) { margin: 0; min-width: 320px; min-height: 100vh; background: var(--canvas); color: var(--text); transition: background .2s ease, color .2s ease; }
-	:global(button), :global(input), :global(select) { font-family: inherit; }
+	:global(html) { scroll-behavior: smooth; scroll-padding-top: 5rem; }
+	:global(body) { margin: 0; min-width: 320px; min-height: 100dvh; display: flex; flex-direction: column; background: var(--canvas); color: var(--text); font-size: var(--type-body); line-height: 1.5; transition: background .2s ease, color .2s ease; }
+	:global(button), :global(input), :global(select), :global(textarea) { font-family: inherit; font-size: var(--type-body); }
 	:global(button:focus-visible), :global(a:focus-visible), :global(input:focus-visible), :global(select:focus-visible) { outline: 2px solid var(--blue-accent); outline-offset: 3px; }
 	:global(::selection) { background: var(--sky); color: var(--nav-surface); }
 	.navigation-progress { position: fixed; z-index: 1000; top: .8rem; left: 50%; display: flex; align-items: center; gap: .55rem; padding: .58rem .78rem; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--text); box-shadow: var(--shadow-lg); transform: translateX(-50%); }
 	.navigation-progress span { width: .8rem; height: .8rem; border: 2px solid var(--pale); border-top-color: var(--action); border-radius: 50%; animation: navigation-spin .7s linear infinite; }
-	.navigation-progress strong { font-size: .72rem; }
+	.navigation-progress strong { font-size: var(--type-small); }
 	@keyframes navigation-spin { to { transform: rotate(360deg); } }
-
-	@media (max-width: 1399px) {
-		:global(.filter-panel input), :global(.filter-panel select), :global(.filters input), :global(.filters select), :global(.builder input), :global(.builder select) { min-height: 2.75rem; box-sizing: border-box; font-size: .8rem !important; }
-		:global(.filter-panel label), :global(.builder form > label) { font-size: .7rem !important; }
-		:global(.filter-panel button), :global(.filter-panel form > a), :global(.builder form > button), :global(.builder form > a) { min-height: 2.75rem; font-size: .75rem !important; }
-		:global(.kpis p), :global(.kpis span), :global(.kpi-grid p), :global(.kpi-grid span) { font-size: max(.68rem, 11px); }
-		:global(.panel-heading > span), :global(.heading > span) { font-size: .7rem; }
-	}
 
 	@media (max-width: 599px) {
 		:global(.panel) { border-radius: .85rem; }
 		:global(.panel-heading), :global(.heading) { gap: .7rem; }
-		:global(.panel-heading h2), :global(.heading h2) { font-size: 1rem; }
 	}
 </style>

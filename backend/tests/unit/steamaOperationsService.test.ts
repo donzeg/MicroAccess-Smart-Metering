@@ -81,6 +81,52 @@ describe('SteamaOperationsService', () => {
       const stored = await archive.listUsageIntervals('10', new Date(start).toISOString(), new Date(start + 3_600_000).toISOString());
       expect(stored).toHaveLength(12);
       expect(stored.every(row => row.usageKwh === 0.125)).toBe(true);
+      const intervals = await service.getSourceIntervals();
+      expect(intervals.meters[0]).toMatchObject({ status: 'available', interval: {
+        from: '2026-12-05T00:00:00.000Z', to: '2026-12-05T01:00:00.000Z', kwh: 1.5, sharedSupply: false
+      } });
+    } finally { now.mockRestore(); }
+  });
+
+  it('keeps each bulk meter interval separate and distinguishes zero, missing data and outages', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-05T10:30:00Z'));
+    const request = vi.fn().mockImplementation(async ({ path }: { path: string }) => {
+      if (path === '/meters/') return { results: [
+        { id: 10, reference: 'GRID-10', name: 'Grid bulk' },
+        { id: 11, reference: 'GRID-11', name: 'Grid bulk' },
+        { id: 12, reference: 'GEN-12', name: 'Generator bulk' },
+        { id: 13, reference: 'SOLAR-13', name: 'Solar bulk' },
+        { id: 14, reference: 'BULK-14', name: 'Distribution bulk' }
+      ] };
+      if (path === '/meters/10/directives/') return { results: [
+        { timestamp: '2026-12-05T11:00:02Z', data: { usage_amount: 10 } },
+        { timestamp: '2026-12-05T10:00:02Z', data: { usage_amount: 0 } }
+      ] };
+      if (path === '/meters/11/directives/') return { results: [
+        { timestamp: '2026-12-05T09:00:02Z', data: { usage_amount: 2.5 } }
+      ] };
+      if (path === '/meters/13/directives/') throw new Error('provider unavailable');
+      if (path === '/meters/14/directives/') return { results: [
+        { timestamp: '2026-12-05T10:00:02Z', data: { usage_amount: 9 } }
+      ] };
+      return { results: [] };
+    });
+    try {
+      const service = new SteamaOperationsService({ request }, 60_000, { dedicatedGridFrom: '2026-12-05T09:00:00Z' });
+      const intervals = await service.getSourceIntervals();
+      expect(intervals.to).toBe('2026-12-05T10:00:00.000Z');
+      expect(intervals.meters).toEqual(expect.arrayContaining([
+        expect.objectContaining({ providerId: '10', status: 'available', interval: {
+          from: '2026-12-05T09:00:00.000Z', to: '2026-12-05T10:00:00.000Z', kwh: 0, sharedSupply: false
+        } }),
+        expect.objectContaining({ providerId: '11', status: 'available', interval: {
+          from: '2026-12-05T08:00:00.000Z', to: '2026-12-05T09:00:00.000Z', kwh: 2.5, sharedSupply: true
+        } }),
+        expect.objectContaining({ providerId: '12', status: 'missing', interval: null }),
+        expect.objectContaining({ providerId: '13', status: 'unavailable', interval: null }),
+        expect.objectContaining({ providerId: '14', status: 'available', interval: expect.objectContaining({ kwh: 9 }) })
+      ]));
+      expect(await service.getSourceIntervals()).toBe(intervals);
     } finally { now.mockRestore(); }
   });
 

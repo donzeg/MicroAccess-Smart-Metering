@@ -1,24 +1,37 @@
 <script lang="ts">
-	import { Info } from '@lucide/svelte';
+	import { Info, X } from '@lucide/svelte';
 	import type { Snippet } from 'svelte';
 
 	let {
 		title,
 		label = 'How this is calculated',
 		align = 'right',
+		closable = false,
 		children
 	}: {
 		title: string;
 		label?: string;
 		align?: 'left' | 'right';
+		closable?: boolean;
 		children: Snippet;
 	} = $props();
+
+	let details: HTMLDetailsElement;
+	function close() {
+		details.open = false;
+		details.querySelector('summary')?.focus();
+	}
 </script>
 
-<details class="info-popover" class:align-left={align === 'left'}>
+<details bind:this={details} class="info-popover" class:align-left={align === 'left'}>
 	<summary aria-label={label} title={label}><Info size={15} /></summary>
 	<div class="flyout" role="note">
-		<div class="flyout-heading"><strong>{title}</strong></div>
+		<div class="flyout-heading">
+			<strong>{title}</strong>
+			{#if closable}
+				<button type="button" aria-label="Close coverage details" onclick={close}><X size={17} /></button>
+			{/if}
+		</div>
 		<div class="flyout-body">{@render children()}</div>
 	</div>
 </details>
@@ -34,8 +47,13 @@
 	.flyout::before { position: absolute; top: -.35rem; right: .48rem; width: .65rem; height: .65rem; border-top: 1px solid var(--line); border-left: 1px solid var(--line); background: var(--surface); content: ''; transform: rotate(45deg); }
 	.align-left .flyout::before { right: auto; left: .48rem; }
 	.flyout-heading { padding-bottom: .55rem; border-bottom: 1px solid var(--line-soft); }
-	.flyout-heading strong { color: var(--navy); font-size: .82rem; line-height: 1.4; }
-	.flyout-body { padding-top: .6rem; color: var(--text-muted); font-size: .76rem; line-height: 1.55; text-align: left; }
+	.flyout-heading:has(button) { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+	.flyout-heading button {
+		display: grid; place-items: center; min-width: 2.5rem; min-height: 2.5rem;
+		border: 0; border-radius: .5rem; background: var(--surface-soft); color: var(--navy); cursor: pointer;
+	}
+	.flyout-heading strong { color: var(--navy); font-size: var(--type-small); line-height: 1.4; }
+	.flyout-body { padding-top: .6rem; color: var(--text-muted); font-size: var(--type-small); line-height: 1.55; text-align: left; }
 	.flyout-body :global(p) { margin: 0; }
 	.flyout-body :global(p + p) { margin-top: .55rem; }
 	.flyout-body :global(ul) { margin: 0; padding-left: 1rem; }

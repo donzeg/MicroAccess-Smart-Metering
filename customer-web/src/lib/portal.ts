@@ -1,14 +1,27 @@
 export const purchaseStates = {
   awaiting_payment: 'Awaiting payment',
-  payment_reported: 'Awaiting confirmation',
+  payment_reported: 'Payment reported',
   payment_closed: 'Payment closed',
   payment_review: 'Payment needs review',
   paid: 'Payment confirmed · Credit pending',
   posting: 'Payment confirmed · Credit pending',
   credit_review: 'Payment confirmed · Credit under review',
-  credited: 'Top-up complete',
+  credited: 'Credit applied',
   refund_hold: 'Refund under review'
 } as const;
+
+export const historyStatuses = {
+  awaiting_payment: 'Awaiting payment', payment_reported: 'Payment reported', payment_review: 'Payment needs review',
+  confirmed: 'Payment confirmed · Credit pending', credit_review: 'Payment confirmed · Credit under review',
+  credited: 'Credit applied', payment_closed: 'Payment closed', refund_hold: 'Refund under review'
+};
+
+export const awaitingCustomer = (order: Order) => order.state === 'awaiting_payment' || order.transferCorrection === true;
+export const pendingPurchase = (order: Order) => !['credited', 'payment_closed', 'refund_hold'].includes(order.state);
+
+export const timestamp = (value: string) => new Intl.DateTimeFormat('en-NG', {
+  timeZone: 'Africa/Lagos', dateStyle: 'medium', timeStyle: 'short'
+}).format(new Date(value)) + ' WAT';
 
 export interface Meter {
   digitalNumber: string;
@@ -70,6 +83,28 @@ export interface Activity {
   usage: { period: string; kwh: number | null; readings: number; partial: boolean }[];
   statement: { timestamp: string; description: string; amount: number; accountBalance: number | null; purchaseReference: string | null }[];
   orders: Order[];
+}
+
+export interface MeterOverview {
+  digitalNumber: string;
+  balance: Activity['balance'];
+  openOrder: Order | null;
+  announcements: { title: string; message: string; publishedAt: string; caseId: string | null }[];
+  lastPurchase: Order | null;
+}
+
+export interface PurchaseHistory {
+  orders: Order[];
+  page: number;
+  hasMore: boolean;
+}
+
+export interface PurchaseFilters {
+  meter: string;
+  status: string;
+  reference: string;
+  from: string;
+  to: string;
 }
 
 export const reportViews = [

@@ -25,6 +25,23 @@ export async function setting<T>(db: Database, name: string, fallback: T, site?:
 export const collectionAccount = (db: Database, defaults: ManualTransferAccount | null) => setting(db,'collection',defaults);
 export const purchasePolicy = (db: Database) => setting(db,'policy',defaultPolicy);
 export const activeBrand = (db: Database) => setting(db,'branding',companyBrand);
+export const senderName = z.string().trim().min(1).max(100).regex(/^[^\p{Cc}\p{Cf}<>"\\,;:]+$/u);
+
+export async function emailSender(db: Database, fallback: string | null) {
+  const saved = await setting<{ from: string | null; name?: string }>(db,'sender',{ from: fallback });
+  const name = senderName.safeParse(saved.name);
+  if (name.success) return { from:saved.from, name:name.data };
+
+  const brand = await activeBrand(db);
+  const branded = senderName.safeParse(brand.name + ' Smart Metering');
+  return { from:saved.from, name:branded.success ? branded.data : 'Smart Metering' };
+}
+
+export async function emailFrom(db: Database, fallback: string) {
+  const { name, from } = await emailSender(db,fallback);
+  return name + ' <' + (from ?? fallback) + '>';
+}
+
 export const agreedTariff = (db: Database, site?: string | null) => setting<{ tariffKobo: number } | null>(db,'tariff',null,site);
 
 export async function audit(db: Database, actor: string, action: string, target: string,

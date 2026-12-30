@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import type { SourcePower } from '#lib/types.js';
 
+  let { wall = false }: { wall?: boolean } = $props();
   let readings = $state<SourcePower['readings']>([]);
   let readingState = $state<'loading' | 'loaded' | 'unavailable'>('loading');
   let observedAt = $state(0);
@@ -18,6 +19,7 @@
       inFlight = true;
       try {
         const response = await fetch('/energy-mix/power', { signal: abort.signal });
+        if (wall && response.status === 401) { window.location.replace('/login'); return; }
         if (!response.ok) throw new Error('Power readings unavailable');
         const result = await response.json() as SourcePower;
         readings = result.readings;
@@ -40,11 +42,13 @@
   });
 </script>
 
-<section class="power" aria-labelledby="latest-power">
+<section class="power" class:wall aria-labelledby={wall ? undefined : 'latest-power'} aria-label={wall ? 'Latest measured power' : undefined}>
+  {#if !wall}
   <header>
     <h2 id="latest-power">Latest measured power</h2>
     <p>MSM checks for new power readings every minute. The timestamp is when the meter recorded the reading.</p>
   </header>
+  {/if}
   {#if readings.length}
     {#if readingState === 'unavailable'}<p class="status">Power readings could not be refreshed. Previous readings are shown.</p>{/if}
     <div class="readings">
@@ -73,14 +77,20 @@
 
 <style>
   .power { margin: 1rem 0; padding: 1rem; border: 1px solid var(--line); border-radius: .9rem; background: var(--surface); }
+  .wall { padding: 0; margin: 0; border: 0; background: transparent; }
+  .wall .readings { margin: 0; gap: 1vw; }
+  .wall article { padding: 1vw 1.4vw; border-radius: 1rem; }
+  .wall strong { font-size: clamp(1.5rem, 2.6vw, 3rem); line-height: 1.35; }
+  .wall h3, .wall time, .wall p { font-size: var(--type-small); }
+  .wall article p, .wall .status { color: var(--warning); font-weight: 650; }
   h2, h3, p { margin: 0; }
   h2 { font-size: 1.15rem; }
-  p, time { color: var(--muted); font-size: .8rem; }
+  p, time { color: var(--muted); font-size: var(--type-small); }
   header p { margin-top: .25rem; }
   .readings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .55rem; margin-top: .7rem; }
   article { padding: .65rem .8rem; border: 1px solid var(--line); border-inline-start: 3px solid var(--blue-accent); border-radius: .55rem; }
   article[data-role='solar_source'] { border-inline-start-color: #2ab34b; }
-  h3 { font-size: .84rem; }
+  h3 { font-size: var(--type-body); }
   strong { display: block; font-size: 1.35rem; }
   time { display: block; margin-top: .15rem; }
   .status, article p { margin-top: .45rem; }

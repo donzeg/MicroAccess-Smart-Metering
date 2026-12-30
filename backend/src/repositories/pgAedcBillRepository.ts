@@ -1,4 +1,7 @@
 import type { Pool } from 'pg';
+import { audit } from '../administration/settings.js';
+import { transact } from '../administration/approval.js';
+import { FinanceError, lockFinance, saveBillDetails } from '../services/financeRecords.js';
 
 import type { AedcBillRecord, AedcBillRepository } from '../types/aedcBill.js';
 import { AedcBillConflictError } from '../types/aedcBill.js';
@@ -73,11 +76,9 @@ export class PgAedcBillRepository implements AedcBillRepository {
 
   async create(record: AedcBillRecord): Promise<AedcBillRecord> {
     try {
-      const result = await this.pool.query<AedcBillRow>(
-        `INSERT INTO aedc_bills (${columns})
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
-         RETURNING ${columns}`,
-        [
+      return await transact(this.pool, async db => {
+        await lockFinance(db, record.billingPeriodEnd);
+        const values = [
           record.id, record.billNumber, record.accountNumber, record.meterNumber,
           record.billingPeriodStart, record.billingPeriodEnd, record.billingCycle, record.dueDate,
           record.previousActualReadingKwh, record.latestActualReadingKwh, record.multiplier,
@@ -85,9 +86,36 @@ export class PgAedcBillRepository implements AedcBillRepository {
           record.energyChargeNgn, record.vatAmountNgn, record.currentBillNgn, record.paymentNgn,
           record.netArrearsNgn, record.totalAmountDueNgn, record.sourceReference, record.notes,
           record.recordedBy, record.createdAt, record.updatedAt
-        ]
-      );
-      return fromRow(result.rows[0]);
+        ];
+        if (record.correction) {
+          const {id,updatedAt,reason} = record.correction;
+          const before = (await db.query<AedcBillRow>(`SELECT ${columns} FROM aedc_bills WHERE id=$1 FOR UPDATE`,[id])).rows[0];
+          if (!before || before.updated_at.toISOString() !== updatedAt) throw new FinanceError('The invoice changed. Reload it before correcting it.');
+          await lockFinance(db,dateOnly(before.billing_period_end));
+          if (record.accountNumber!==before.account_number || record.documentId || record.history?.length) {
+            throw new FinanceError('Keep the original account and document when correcting an invoice.');
+          }
+          const allocated = await db.query(`SELECT 1 FROM aedc_allocations a JOIN aedc_payments p ON p.id=a.payment_id
+            WHERE a.bill_id=$1 AND p.voided_at IS NULL`,[id]);
+          if (allocated.rowCount) throw new FinanceError('Void the linked payments before correcting this bill.');
+          const result = await db.query<AedcBillRow>(`UPDATE aedc_bills SET
+            bill_number=$2,account_number=$3,meter_number=$4,billing_period_start=$5,billing_period_end=$6,billing_cycle=$7,due_date=$8,
+            previous_actual_reading_kwh=$9,latest_actual_reading_kwh=$10,multiplier=$11,billed_units_kwh=$12,
+            tariff_ngn_per_kwh=$13,vat_rate_percent=$14,energy_charge_ngn=$15,vat_amount_ngn=$16,current_bill_ngn=$17,
+            payment_ngn=$18,net_arrears_ngn=$19,total_amount_due_ngn=$20,source_reference=$21,notes=$22,updated_at=$23
+            WHERE id=$1 RETURNING ${columns}`,[id,...values.slice(1,22),record.updatedAt]);
+          const after = fromRow(result.rows[0]);
+          await audit(db,record.recordedBy,'aedc.corrected',id,{reason,before:fromRow(before),after});
+          return after;
+        }
+        const result = await db.query<AedcBillRow>(
+          `INSERT INTO aedc_bills (${columns})
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
+           RETURNING ${columns}`, values
+        );
+        await saveBillDetails(db,record);
+        return fromRow(result.rows[0]);
+      });
     } catch (error) {
       if (error && typeof error === 'object' && 'code' in error && error.code === '23505') {
         throw new AedcBillConflictError();
@@ -96,11 +124,12 @@ export class PgAedcBillRepository implements AedcBillRepository {
     }
   }
 
-  async list(limit: number): Promise<AedcBillRecord[]> {
+  async list(limit: number, id?: string): Promise<AedcBillRecord[]> {
     const result = await this.pool.query<AedcBillRow>(
       `SELECT ${columns} FROM aedc_bills
+       WHERE ($2::uuid IS NULL OR id=$2)
        ORDER BY billing_period_end DESC, created_at DESC LIMIT $1`,
-      [limit]
+      [limit, id ?? null]
     );
     return result.rows.map(fromRow);
   }

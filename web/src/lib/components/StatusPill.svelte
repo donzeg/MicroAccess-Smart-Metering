@@ -17,7 +17,7 @@
 		border-radius: 999px;
 		background: var(--surface-soft);
 		color: var(--text-muted);
-		font-size: 0.7rem;
+		font-size: var(--type-small);
 		font-weight: 700;
 		line-height: 1.2;
 		white-space: nowrap;

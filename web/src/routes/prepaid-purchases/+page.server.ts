@@ -1,7 +1,8 @@
 import { fail, redirect } from '@sveltejs/kit';
 import { clearManagementSession } from '#lib/server/session.js';
-import { approveCustomerTransfer, loadCustomerPurchaseRegister, issueCustomerMeter, recheckCustomerPurchase, portalOperations } from '#lib/server/msmApi.js';
-import type { PortalAlert, PortalFinance, PortalWorkspace, PortalMessage } from '#lib/portalOperations.js';
+import { approveCustomerTransfer, loadCollections, loadCustomerPurchaseRegister, issueCustomerMeter, recheckCustomerPurchase, portalOperations } from '#lib/server/msmApi.js';
+import { collectionsQuery } from '#lib/collections.js';
+import type { PortalAlert, PortalFinance, PortalWorkspace } from '#lib/portalOperations.js';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ cookies, fetch, setHeaders, url }) => {
@@ -16,12 +17,15 @@ export const load: PageServerLoad = async ({ cookies, fetch, setHeaders, url }) 
   if (workspace.status === 403) redirect(303,'/administration');
   const access = workspace.data?.access;
   const requested = url.searchParams.get('view');
+  if (requested === 'support' || requested === 'notices') {
+    const id = url.searchParams.get('case');
+    redirect(303, '/communications' + (requested === 'notices' ? '?view=notices' : id ? '?case='+encodeURIComponent(id) : ''));
+  }
   if (requested === 'staff' || requested === 'audit') redirect(303,'/administration?view='+(requested==='staff'?'users':'audit'));
   const views = [
-    ...(access?.finance ? ['purchases','review','refunds'] : []),
+    ...(access?.finance ? ['purchases','collections','review','refunds'] : []),
     ...(access?.review && access.sites===null ? ['finance'] : []),
-    ...(access?.support ? ['support'] : []),
-    ...(access?.buildings ? ['meters','notices'] : []),
+    ...(access?.buildings ? ['meters'] : []),
     'alerts'
   ];
   const view = requested && views.includes(requested) ? requested : views[0];
@@ -32,17 +36,20 @@ export const load: PageServerLoad = async ({ cookies, fetch, setHeaders, url }) 
   if (view === 'review') purchaseQuery.set('queue','true');
   if (id) purchaseQuery.set('id',id);
   if (status) purchaseQuery.set('status',status);
-  const [register,finance,alertFeed] = await Promise.all([
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Africa/Lagos', dateStyle: 'short' }).format(new Date());
+  const range = { from: url.searchParams.get('from'), to: url.searchParams.get('to') || today };
+  const ledgerQuery = view === 'collections' ? collectionsQuery(range, url.searchParams.get('page') ?? undefined)
+    : new URLSearchParams({ mode: 'summary' });
+  const [register,finance,alertFeed,collections] = await Promise.all([
     ['purchases','review','meters'].includes(view) ? loadCustomerPurchaseRegister(fetch,token,'?' + purchaseQuery) : null,
     view === 'finance' ? portalOperations<PortalFinance>(fetch,token,'/finance' + (date ? '?date=' + encodeURIComponent(date) : '')) : null,
-    view === 'alerts' ? portalOperations<{ alerts: PortalAlert[] }>(fetch,token,'/alerts') : null
+    view === 'alerts' ? portalOperations<{ alerts: PortalAlert[] }>(fetch,token,'/alerts') : null,
+    ['collections','purchases'].includes(view) ? loadCollections(fetch,token,ledgerQuery) : null
   ]);
-  const activeCase = view === 'support' && workspace.data?.cases.find(item => item.id === url.searchParams.get('case'));
-  const thread = activeCase ? await portalOperations<{ messages: PortalMessage[] }>(fetch,token,'/cases/' + activeCase.id) : null;
   return { view,views,workspace: workspace.data, finance: finance?.data ?? null, alerts: alertFeed?.data?.alerts ?? [],
-    thread: activeCase && thread?.data ? { case: activeCase, messages: thread.data.messages } : null,
     register: register?.data ?? null, focused: id, status, focusedMeter: url.searchParams.get('meter'),
-    message: workspace.error?.message ?? register?.error?.message ?? finance?.error?.message ?? alertFeed?.error?.message ?? thread?.error?.message };
+    collections: collections?.data ?? null, range, today,
+    message: workspace.error?.message ?? register?.error?.message ?? finance?.error?.message ?? alertFeed?.error?.message ?? collections?.error?.message };
 
 };
 
@@ -95,15 +102,10 @@ export const actions: Actions = {
         values = { id,reason: field('reason'),decision: field('decision') }; break;
       case 'meters/end':
         values = { digitalNumber: field('digitalNumber'),reason: field('reason') }; break;
-      case 'cases/reply':
-        values = { id,message: field('message'),status: field('status') }; break;
-      case 'notices':
-        values = { kind: field('kind'), title: field('title'),message: field('message'),
-          digitalNumber: field('digitalNumber') || undefined,site: field('site') || undefined,effectiveAt: field('effectiveAt') + ':00+01:00' }; break;
       case 'finance/import': {
         const file = fields.get('file');
         if (!(file instanceof File) || !file.size || file.size > 300_000) return fail(400,{ message: 'Select a CSV file up to 300 KB.' });
-        values = { csv: await file.text() }; break;
+        values = { csv: await file.text(), debit: field("direction")==="debit" }; break;
       }
       case 'finance/close':
         values = { date: field('date'),note: field('note') }; break;
@@ -120,7 +122,7 @@ export const actions: Actions = {
       redirect(303,'/login');
     }
     if (!result.data) return fail(result.status,{ message: result.error?.message, checked: id || null });
-    return { success: type === 'finance/import' ? 'Imported ' + result.data.imported + ' deposits. ' +
+    return { success: type === 'finance/import' ? 'Imported ' + result.data.imported + (field('direction')==='debit'?' debits. ':' deposits. ') +
       result.data.duplicates + ' already on file.' : type==='refunds/open' ? 'Request sent for independent approval.' : 'Saved.', checked: id || null };
   },
   issue: async ({ cookies, fetch, request, url }) => {

@@ -13,5 +13,5 @@ export const load: PageServerLoad = async ({ cookies, fetch, url }) => {
 		clearManagementSession(cookies, url.protocol);
 		redirect(303, '/login');
 	}
-	return { snapshot: result.data, error: result.error, days };
+	return { snapshot: result.data, error: result.error, days, payment:url.searchParams.get('payment') };
 };

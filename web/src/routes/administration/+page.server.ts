@@ -9,7 +9,19 @@ export const load:PageServerLoad = async ({cookies,fetch,url,setHeaders}) => {
   const token=cookies.get('msm_session');
   if (!token) redirect(303,'/login');
   const query=new URLSearchParams();
-  for (const key of ['view','site','from','to']) {
+  const overview=url.searchParams.get('view')==='overview';
+  if (overview || !url.searchParams.get('view')) {
+    const session=await administration<StaffAccess>(fetch,token,'/session');
+    if (session.data?.executive && (overview || !session.data.administrators)) {
+      const from=url.searchParams.get('from');
+      const to=url.searchParams.get('to');
+      redirect(303,from && to ? '/executive?'+new URLSearchParams({from,to}) : '/executive');
+    }
+  }
+  const keys = ['view','site','from','to'];
+  if (url.searchParams.get('view')==='audit') keys.push('q','action','page');
+  for (const key of keys) {
+    if (overview) break;
     const input=url.searchParams.get(key);
     if (input) query.set(key,input);
   }
@@ -21,6 +33,7 @@ export const load:PageServerLoad = async ({cookies,fetch,url,setHeaders}) => {
       redirect(303,'/login');
     }
     if (session.data.administrators && query.size) redirect(303,'/administration');
+    if (session.data.executive) redirect(303,'/executive');
     if (purchaseAccess(session.data)) redirect(303,'/prepaid-purchases');
     return {workspace:null,message:'Your role has no Administration access.'};
   }
@@ -43,7 +56,12 @@ export const actions:Actions = {
     switch (action) {
       case 'staff':
         body={username:field('username'),roles:list('roles'),sites:fields.has('allSites')?null:list('sites'),
-          active:fields.has('active'),password:String(fields.get('password')??'')};
+          workEmail:field('workEmail'),active:fields.has('active'),password:String(fields.get('password')??'')};
+        break;
+      case 'group-notifications':
+        body={usernames:list('recipients'),schedules:list('topics').map(topic=>({
+          topic,frequency:field('frequency'),time:field('time') || '07:00',attachment:field('attachment') || 'none'
+        }))};
         break;
       case 'sites':
         body={site:field('site'),displayName:field('displayName'),floors:field('floors').split('\n').map(x=>x.trim()).filter(Boolean)};
@@ -71,6 +89,9 @@ export const actions:Actions = {
         route='proposals';
         body={kind:action,reason:field('reason'),value:{site:field('site'),tariffKobo:kobo(field('tariff')),effectiveAt:field('effectiveAt')+':00+01:00'}};
         break;
+      case 'sender-name':
+        body={name:field('name')};
+        break;
       case 'sender':
         route='proposals';
         body={kind:action,reason:field('reason'),value:{from:field('from')}};
@@ -80,12 +101,15 @@ export const actions:Actions = {
         break;
       default: return fail(400,{message:'Choose a valid administration action.'});
     }
-    const result=await administration(fetch,token,'/'+route,body);
+    const result=await administration<{invited?:boolean}>(fetch,token,'/'+route,body);
     if (result.status===401) {
       clearManagementSession(cookies,url.protocol);
       redirect(303,'/login');
     }
     if (!result.ok) return fail(result.status,{message:result.error?.message});
+    if (route==='sender-name') return {saved:'Sender name saved for staff and customer emails.'};
+    if (result.data?.invited) return {saved:'Staff access saved. Email confirmation link sent.'};
+    if (route==='group-notifications') return {saved:field('frequency')==='off' ? 'Group assignments removed.' : 'Group notifications saved.'};
     return {saved:route==='proposals' ? 'Change submitted for independent approval.' : 'Saved.'};
   }
 };

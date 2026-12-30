@@ -1,6 +1,6 @@
 <script lang="ts">
   import PdfActions from './PdfActions.svelte';
-  import { caseStatus, meterLabel, naira, reportViews, type Activity, type AssignedMeter, type Inbox, type Order,
+  import { caseStatus, meterLabel, naira, reportViews, timestamp, type Activity, type AssignedMeter, type Inbox, type Order,
     type ReceiptList, type ReportView, type SupportCase, type SupportMessage } from './portal.js';
 
   let { tab, report, receipts, meters, selected, activity, inbox, cases, thread, supportOrder, from, to, group, addMeterInput }: {
@@ -8,9 +8,6 @@
     cases: SupportCase[]; thread: { case: SupportCase; messages: SupportMessage[] } | null;
     supportOrder: Order | null; from: string; to: string; group: string; addMeterInput?: string;
   } = $props();
-  const timestamp = (value: string) => new Intl.DateTimeFormat('en-NG',{
-    timeZone: 'Africa/Lagos', dateStyle: 'medium', timeStyle: 'short'
-  }).format(new Date(value)) + ' WAT';
   const money = (value: number | null) => value === null ? 'Unavailable' : naira(Math.round(value * 100));
   let meter = $derived(meters.find(item => item.digitalNumber === selected));
   let activeMeters = $derived(meters.filter(item => item.active));
@@ -44,7 +41,7 @@
   <section class="panel">
     <h2>{tab === 'meters' ? 'Meter dashboard' : 'Filters'}</h2>
     {#if meters.length}
-      <form method="GET" action={tab === 'meters' ? '/' : '/#meter-activity'} class="row">
+      <form method="GET" action={tab === 'meters' ? '/#meter-details' : '/#meter-activity'} class="row">
         <input type="hidden" name="tab" value={tab} />
         {#if tab === 'reports'}<input type="hidden" name="report" value={report} />{/if}
         <div class="control">
@@ -99,10 +96,9 @@
         <p>Latest reading {activity.latestReading ? timestamp(activity.latestReading) : 'unavailable'}.</p>
         <div class="line">
           {#if meter.active}
-            <a href={'/?tab=purchase&meter=' + encodeURIComponent(meter.digitalNumber)}>Buy credit for this meter</a>
             <a href={'/?tab=settings&meter=' + encodeURIComponent(meter.digitalNumber) + '#low-balance'}>Manage low-balance alert</a>
           {/if}
-          <a href={'/?tab=support&meter=' + encodeURIComponent(meter.digitalNumber)}>Get support for this meter</a>
+          <a href={'/?tab=support&meter=' + encodeURIComponent(meter.digitalNumber)}>Message us about this meter</a>
         </div>
       </section>
     {:else if report === 'usage'}
@@ -178,7 +174,7 @@
   {#if inbox}
     <section class="panel">
       <h2>Email preferences</h2>
-      <p>Purchase and support updates are always sent to your registered email.</p>
+      <p>We send purchase receipts and support replies to your registered email.</p>
       <form method="POST" action="?/preferences&tab=settings" class="stack">
         <label class="check"><input type="checkbox" name="optionalEmail" checked={inbox.preferences.optional_email} />Email me about low balances, reading delays and site notices</label>
         <label class="check"><input type="checkbox" name="monthlySummary" checked={inbox.preferences.monthly_summary} />Send me a monthly usage summary</label>
@@ -212,29 +208,18 @@
       <p id="threshold-help">Leave the amount blank to turn off the alert for this meter.</p>
     </section>
   {/if}
-  {#if inbox}
-    <section class="panel" id="notifications">
-      <h2>Notifications</h2>
-      {#each inbox.notices as item (item.id)}
-        <article class="entry" class:unread={!item.read_at}>
-          <strong>{item.title}</strong><small>{timestamp(item.created_at)}</small><p>{item.message}</p>
-          <div class="line">
-            {#if item.href}<a href={item.href === '/?tab=notifications' ? '/?tab=settings#notifications' : item.href}>View details</a>{/if}
-            {#if !item.read_at}
-              <form method="POST" action="?/readNotice&tab=settings#notifications"><input type="hidden" name="id" value={item.id} />
-                <button type="submit" class="secondary">Mark as read</button></form>
-            {/if}
-          </div>
-        </article>
-      {:else}<p>You have no notifications yet.</p>{/each}
-    </section>
-  {/if}
+  <section class="panel" id="notifications">
+    <h2>Notifications</h2>
+    <a href="/?tab=notifications">Open your notification inbox</a>
+  </section>
 {:else if tab === 'support'}
   <section class="panel">
-    <h2>Support cases</h2>
+    <div class="line panel-heading"><h2>Conversations</h2>
+      {#if thread}<a href="/?tab=support">New message</a>{/if}
+    </div>
     {#each cases as item (item.id)}
       <div class="line"><a href={'/?tab=support&case=' + item.id}>{item.subject}</a><span>{meterLabel(meters, item.digital_number)} · {caseStatus[item.status]}</span></div>
-    {:else}<p>You have no support cases yet.</p>{/each}
+    {:else}<p>No conversations yet.</p>{/each}
   </section>
   {#if thread}
     <section class="panel">
@@ -256,8 +241,8 @@
     </section>
   {:else if meters.length}
     <section class="panel">
-      <h2>Open a support case</h2>
-      <form method="POST" enctype="multipart/form-data" action="?/support&tab=support" class="stack">
+      <h2>New message</h2>
+      <form method="POST" enctype="multipart/form-data" action={'?/support&tab=support' + (supportOrder ? '&purchase=' + encodeURIComponent(supportOrder.id) : '')} class="stack">
         {#if supportOrder}
           <p>Purchase {supportOrder.reference} · Meter {meterLabel(meters, supportOrder.digitalNumber)}</p>
           <input type="hidden" name="orderId" value={supportOrder.id} /><input type="hidden" name="digitalNumber" value={supportOrder.digitalNumber} />
@@ -267,9 +252,9 @@
           </select></label>
         {/if}
         <label>Subject<input name="subject" minlength="3" maxlength="120" required /></label>
-        <label>What happened?<textarea name="message" rows="4" minlength="3" maxlength="2000" required></textarea></label>
+        <label>Message<textarea name="message" rows="4" minlength="3" maxlength="2000" required></textarea></label>
         <label>Receipt or photo (optional, up to 480 KB)<input type="file" name="file" accept="application/pdf,image/png,image/jpeg" /></label>
-        <button type="submit">Open case</button>
+        <button type="submit">Send message</button>
       </form>
     </section>
   {/if}
@@ -295,12 +280,10 @@
   dd { color: var(--navy); font-size: 1.15rem; font-weight: 720; }
   .entry { overflow-wrap: anywhere; display: grid; gap: .3rem; }
   .entry p { white-space: pre-wrap; }
-  .entry.unread { border-left: 4px solid var(--action); background: var(--soft); }
   label, .control { display: grid; gap: .3rem; font-weight: 620; }
   .check { display: flex; align-items: center; gap: .5rem; }
   input:not([type=checkbox]),select,textarea,button { color: var(--navy); background: var(--soft); border: 1px solid var(--line); padding: .55rem; border-radius: .55rem; min-height: 2.6rem; font: inherit; }
   button { background: var(--action); color: white; cursor: pointer; width: fit-content; }
-  button.secondary { color: var(--blue); background: white; }
   .table { overflow: auto; }
   table { width: 100%; min-width: 32rem; border-collapse: collapse; }
   th,td { text-align: left; padding: .55rem; border-bottom: 1px solid var(--line); }

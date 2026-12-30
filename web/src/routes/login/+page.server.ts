@@ -2,12 +2,15 @@ import { administration } from '#lib/server/msmApi.js';
 import { purchaseAccess,type StaffAccess } from '#lib/administration.js';
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
-import { managementLogin } from '#lib/server/msmApi.js';
+import { startPage, type Profile } from '#lib/profile.js';
+import { managementLogin, staffProfile } from '#lib/server/msmApi.js';
 import { setManagementSession } from '#lib/server/session.js';
 
-export const load: PageServerLoad = async ({ cookies }) => {
-	if (cookies.get('msm_session')) {
-		redirect(303, '/');
+export const load: PageServerLoad = async ({ cookies,fetch }) => {
+	const token = cookies.get('msm_session');
+	if (token) {
+		const {data} = await administration<StaffAccess>(fetch,token,'/session');
+		redirect(303,data?.executive && !data.owner ? '/executive' : '/');
 	}
 	return {};
 };
@@ -30,9 +33,17 @@ export const actions: Actions = {
 		}
 
 		setManagementSession(cookies, result.data.token, url.protocol);
+    const profile = (await staffProfile<Profile>(fetch,result.data.token)).data;
+    if (profile?.theme) cookies.set('msm_theme',profile.theme,{path:'/',httpOnly:false,sameSite:'strict',secure:url.protocol==='https:'});
+    else cookies.delete('msm_theme',{path:'/'});
+    const destination = profile && startPage(profile);
+    if (destination) redirect(303,destination);
     if (staff) {
       const session=await administration<StaffAccess>(fetch,result.data.token,'/session');
       const access=session.data;
+      if (access?.support && !access.owner && !access.finance && !access.buildings && !access.executive) redirect(303,'/communications');
+      if (access?.executive && !access.owner) redirect(303,'/executive');
+      if (access?.revenueReports && !access.owner && !access.administrators) redirect(303,'/revenue-costs');
       redirect(303,access && purchaseAccess(access) && !access.roles.some(role=>['owner','admin','management','audit','approver'].includes(role))
         ? '/prepaid-purchases' : '/administration');
     }

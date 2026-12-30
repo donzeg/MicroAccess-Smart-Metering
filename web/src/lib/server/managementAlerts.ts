@@ -166,7 +166,7 @@ export const loadManagementAlertFeed = async (
 				category: 'commercial',
 				affectedCount: intelligence.data.summary.invalidPayments,
 				action: 'Reconcile each invalid payment against the local purchase ledger before any retry.',
-				href: '/provider-intelligence?days=30',
+				href: '/provider-intelligence?payment=all',
 				observedAt: intelligence.data.dataSource.retrievedAt,
 				source: 'provider_intelligence'
 			});

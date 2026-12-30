@@ -46,7 +46,7 @@
 </div>
 
 <style>
-	.pagination { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .85rem .15rem .05rem; color: var(--text-muted); font-size: .74rem; }
+	.pagination { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .85rem .15rem .05rem; color: var(--text-muted); font-size: var(--type-small); }
 	.pagination strong { color: var(--navy); }
 	.controls, .controls label { display: flex; align-items: center; gap: .42rem; }
 	.controls select { min-height: 2.75rem; padding: .4rem 1.8rem .4rem .55rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--surface); color: var(--text); font: inherit; }

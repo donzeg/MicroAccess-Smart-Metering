@@ -4,11 +4,14 @@ export interface PortalMessage {
 }
 export interface PortalCase {
   id: string; email: string; digital_number: string; order_id: string | null; order_reference: string | null;
+  announcement: boolean; assigned_to: string | null; site_name: string | null;
   subject: string; status: string; updated_at: string;
 }
 export interface PortalWorkspace {
   access: StaffAccess;
   cases: PortalCase[];
+  recipients: { digital_number: string; customer_name: string; site_name: string | null }[];
+  agents: { username: string; sites: string[] | null; verified: boolean }[];
   sites: string[];
   notices: { id: string; kind: string; title: string; digital_number: string | null; site_name: string | null; effective_at: string; published_by: string }[];
   refunds: { order_id: string; reference: string; reason: string; amount_kobo: number; opened_by: string;
@@ -16,10 +19,11 @@ export interface PortalWorkspace {
 }
 export interface PortalFinance {
   date: string;
+  debits: { id:string; reference:string; amount_kobo:number; beneficiary:string; result:string }[];
   deposits: { id: string; reference: string; amount_kobo: number; payer: string; bank_name: string;
     account_ending: string; order_id: string | null; order_reference: string | null; provider_transaction_id: string | null; result: string }[];
   unmatchedOrders: { id: string; reference: string; amount_kobo: number; status: string; transfer_reference: string }[];
-  close: { actor: string; note: string; closed_at: string; snapshot: { deposits: unknown[]; unmatchedOrders: unknown[] } } | null;
+  close: { actor: string; note: string; closed_at: string; snapshot: { debits?: unknown[]; deposits: unknown[]; unmatchedOrders: unknown[] } } | null;
 }
 export interface PortalAlert {
   target: string; kind: 'order' | 'meter' | 'delivery'; label: string; reason: string;

@@ -98,10 +98,10 @@
 <style>
 	.summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem; margin: 0 0 1rem; }
 	.summary div { padding: .64rem .7rem; border-radius: .65rem; background: var(--surface-soft); }
-	dt, .reading span { color: var(--text-muted); font-size: .73rem; }
+	dt, .reading span { color: var(--text-muted); font-size: var(--type-small); }
 	dd { margin: .2rem 0 0; color: var(--navy); font-size: clamp(.78rem, 2vw, 1.1rem); font-weight: 800; }
 	.chart { --plot-height: 11.5rem; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .55rem; margin: 0 .4rem; }
-	.y-axis { position: relative; display: grid; height: var(--plot-height); color: var(--text-muted); font-size: .69rem; text-align: right; }
+	.y-axis { position: relative; display: grid; height: var(--plot-height); color: var(--text-muted); font-size: var(--type-meta); text-align: right; }
 	.y-axis span { position: relative; grid-area: 1 / 1; align-self: start; line-height: 1; transform: translateY(-50%); }
 	.plot { min-width: 0; }
 	.trace { position: relative; }
@@ -111,15 +111,15 @@
 	.line { fill: none; stroke: var(--blue-accent); stroke-width: 2.5; stroke-linejoin: round; }
 	.selection { fill: none; stroke: var(--steel); stroke-width: 1.5; stroke-dasharray: 3 3; }
 	.dot { position: absolute; width: .62rem; height: .62rem; transform: translate(-50%, -50%); border: 2px solid var(--surface); border-radius: 50%; background: var(--blue-accent); pointer-events: none; }
-	.dates { display: flex; justify-content: space-between; margin-top: .4rem; color: var(--text-muted); font-size: .69rem; }
+	.dates { display: flex; justify-content: space-between; margin-top: .4rem; color: var(--text-muted); font-size: var(--type-meta); }
 	.reading { display: flex; align-items: center; justify-content: space-between; gap: .5rem 1rem; flex-wrap: wrap; margin-top: .65rem; }
-	.reading strong { display: block; color: var(--navy); font-size: .93rem; }
+	.reading strong { display: block; color: var(--navy); font-size: var(--type-body); }
 	input { width: min(100%, 11rem); min-height: 1.75rem; margin: 0; accent-color: var(--blue-accent); cursor: pointer; }
 	.empty { padding: 1.4rem; color: var(--text-muted); text-align: center; }
 	@media (max-width: 480px) {
 		.summary { gap: .28rem; }
 		.summary div { padding: .45rem .35rem; }
-		dt { font-size: .62rem; }
-		dd { font-size: .72rem; }
+		dt { font-size: var(--type-meta); }
+		dd { font-size: var(--type-small); }
 	}
 </style>

@@ -20,7 +20,8 @@ module.exports = {
       env: {
         NODE_ENV: 'production',
         HOST: '0.0.0.0',
-        PORT: '3000'
+        PORT: '3000',
+        MSM_PUBLIC_ORIGIN: process.env.MSM_PUBLIC_ORIGIN || 'http://100.112.217.3:4173'
       }
     },
     {
@@ -40,6 +41,8 @@ module.exports = {
         NODE_ENV: 'production',
         HOST: '0.0.0.0',
         PORT: '4173',
+        // Allow multipart form data around a 5 MiB invoice or payment attachment.
+        BODY_SIZE_LIMIT: '6M',
         ORIGIN: process.env.MSM_PUBLIC_ORIGIN || 'http://100.112.217.3:4173',
         MSM_API_BASE_URL: 'http://127.0.0.1:3000'
       }

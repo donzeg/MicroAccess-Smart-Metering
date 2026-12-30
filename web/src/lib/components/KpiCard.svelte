@@ -6,17 +6,19 @@
 		value,
 		note,
 		icon: Icon,
-		tone = 'blue'
+		tone = 'blue',
+		tinted = false
 	}: {
 		label: string;
 		value: string | number;
 		note: string;
 		icon: Component;
 		tone?: 'blue' | 'teal' | 'green' | 'amber' | 'red';
+		tinted?: boolean;
 	} = $props();
 </script>
 
-<article class={`kpi ${tone}`}>
+<article class={`kpi ${tone}`} class:tinted>
 	<div class="icon-wrap"><Icon size={19} strokeWidth={1.9} /></div>
 	<div>
 		<p>{label}</p>
@@ -27,6 +29,7 @@
 
 <style>
 	.kpi {
+		--kpi-accent: var(--blue);
 		display: flex;
 		min-width: 0;
 		gap: 0.9rem;
@@ -36,6 +39,15 @@
 		background: var(--surface);
 		box-shadow: var(--shadow-sm);
 	}
+	.kpi.teal { --kpi-accent: var(--teal); }
+	.kpi.green { --kpi-accent: var(--success); }
+	.kpi.amber { --kpi-accent: var(--warning); }
+	.kpi.red { --kpi-accent: var(--danger); }
+	.kpi.tinted {
+		background: color-mix(in srgb, var(--kpi-accent) 7%, var(--surface));
+		border-block-start: 3px solid color-mix(in srgb, var(--kpi-accent) 66%, var(--surface));
+	}
+	.kpi.tinted strong { color: var(--kpi-accent); }
 
 	.kpi > div:last-child {
 		min-width: 0;
@@ -75,7 +87,7 @@
 	p {
 		margin: 0 0 0.28rem;
 		color: var(--text-muted);
-		font-size: 0.72rem;
+		font-size: var(--type-small);
 		font-weight: 700;
 		letter-spacing: 0.03em;
 		text-transform: uppercase;
@@ -92,7 +104,7 @@
 		display: block;
 		margin-top: 0.45rem;
 		color: var(--text-muted);
-		font-size: 0.74rem;
+		font-size: var(--type-small);
 		line-height: 1.35;
 		overflow-wrap: anywhere;
 	}

@@ -16,8 +16,9 @@ export class InMemoryAedcBillRepository implements AedcBillRepository {
     return clone(record);
   }
 
-  async list(limit: number): Promise<AedcBillRecord[]> {
-    return [...this.records]
+  async list(limit: number, id?: string): Promise<AedcBillRecord[]> {
+    return this.records
+      .filter(record => !id || record.id === id)
       .sort((left, right) => right.billingPeriodEnd.localeCompare(left.billingPeriodEnd))
       .slice(0, limit)
       .map(clone);

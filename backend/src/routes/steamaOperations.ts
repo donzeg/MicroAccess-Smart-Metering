@@ -178,6 +178,22 @@ export const registerSteamaOperationsRoutes = async (app: FastifyInstance): Prom
   );
 
   app.get(
+    '/api/v1/ops/steama/source-intervals',
+    { onRequest: [app.verifyJwt, app.requireRoles(['management']), app.rateLimitGuard('reads')] },
+    async (request, reply) => {
+      reply.header('Cache-Control', 'private, no-store');
+      if (!app.steamaOperationsService) return sendProviderError(null, reply);
+      const parsed = historyQuerySchema.safeParse(request.query);
+      if (!parsed.success) return reply.code(400).send({ code: 'invalid_query', message: 'Invalid source interval query.' });
+      try {
+        return await app.steamaOperationsService.getSourceIntervals(parsed.data.refresh === 'true');
+      } catch (error) {
+        return sendProviderError(error, reply);
+      }
+    }
+  );
+
+  app.get(
     '/api/v1/ops/steama/energy-mix',
     { onRequest: [app.verifyJwt, app.requireRoles(['management']), app.rateLimitGuard('reads')] },
     async (request, reply) => {
@@ -217,6 +233,27 @@ export const registerSteamaOperationsRoutes = async (app: FastifyInstance): Prom
           },
           'Steama energy mix failed'
         );
+        return sendProviderError(error, reply);
+      }
+    }
+  );
+
+  app.get(
+    '/api/v1/ops/steama/usage-performance',
+    { onRequest: [app.verifyJwt, app.requireRevenueReports, app.rateLimitGuard('reads')] },
+    async (request, reply) => {
+      reply.header('Cache-Control', 'private, no-store');
+      if (!app.steamaOperationsService) return sendProviderError(null, reply);
+      const parsed = energyMixQuerySchema.safeParse(request.query);
+      if (!parsed.success || !parsed.data.from || !parsed.data.to ||
+          !validEnergyRange(parsed.data.period, parsed.data.from, parsed.data.to)) {
+        return reply.code(400).send({ code: 'invalid_query', message: 'Choose a valid usage period.' });
+      }
+      const { period, from, to, refresh } = parsed.data;
+      try {
+        return await app.steamaOperationsService.getUsagePerformance(period, refresh === 'true', { from, to });
+      } catch (error) {
+        request.log.error({ errorCode: error instanceof SteamaReadOnlyError ? error.code : 'unknown' }, 'Usage performance failed');
         return sendProviderError(error, reply);
       }
     }

@@ -1,18 +1,17 @@
 <script lang="ts">
   import { formatDateTime, formatNaira } from '#lib/format.js';
-  import { portalAlertHref, type PortalAlert, type PortalFinance, type PortalWorkspace, type PortalCase, type PortalMessage } from '#lib/portalOperations.js';
+  import { portalAlertHref, type PortalAlert, type PortalFinance, type PortalWorkspace } from '#lib/portalOperations.js';
 
-  let { view,workspace,finance,alerts,thread }: {
+  let { view,workspace,finance,alerts }: {
     view: string; workspace: PortalWorkspace; finance: PortalFinance | null; alerts: PortalAlert[];
-    thread: { case: PortalCase; messages: PortalMessage[] } | null;
   } = $props();
-  const caseStatus: Record<string,string> = { open: 'Open', waiting_customer: 'Waiting for customer', resolved: 'Resolved' };
   const noticeKinds = { maintenance: 'Maintenance', outage: 'Confirmed outage', restored: 'Service restored', tariff: 'Tariff change' };
 </script>
 
 {#if view === 'finance' && finance}
   <section class="panel">
     <h2>Bank reconciliation</h2>
+    <a href={'/financial-reconciliation?from='+finance.date+'&to='+finance.date}>Match AEDC payments and Paystack payouts</a>
     <form method="GET" class="row">
       <input type="hidden" name="view" value="finance" />
       <label>Banking day (WAT)<input type="date" name="date" value={finance.date} required /></label>
@@ -20,10 +19,19 @@
     </form>
     <form method="POST" action={'?/operation&view=finance&date=' + finance.date} enctype="multipart/form-data" class="row">
       <input type="hidden" name="operation" value="finance/import" />
-      <label>Collection account deposits (CSV)<input type="file" name="file" accept=".csv,text/csv" required /></label>
-      <button type="submit">Import bank deposits</button>
+      <label>Statement entries<select name="direction"><option value="credit">Deposits</option><option value="debit">Outgoing payments</option></select></label>
+      <label>Collection account (CSV)<input type="file" name="file" accept=".csv,text/csv" required /></label>
+      <button type="submit">Import statement entries</button>
     </form>
-    <p>Use deposit rows only. Include Date (YYYY-MM-DD), Reference, Amount (NGN) and Sender. MSM compares deposits with reported transfers and shows the confirmed SteamaCo transaction when available.</p>
+    <p>Import deposits and outgoing payments in separate files. Use Date (YYYY-MM-DD), Reference, Amount (NGN) and Sender for deposits or Beneficiary for outgoing payments.</p>
+    {#if finance.debits?.length}
+      <h2>Outgoing payments</h2>
+      <div class="table"><table><thead><tr><th>Reference</th><th>Amount</th><th>Beneficiary</th><th>Match</th></tr></thead>
+        <tbody>{#each finance.debits as entry (entry.id)}
+          <tr><td>{entry.reference}</td><td>{formatNaira(entry.amount_kobo / 100)}</td><td>{entry.beneficiary}</td><td>{entry.result}</td></tr>
+        {/each}</tbody></table></div>
+    {/if}
+    <h2>Deposits</h2>
     {#if finance.deposits.length}
       <div class="table"><table><thead><tr><th>Bank deposit</th><th>Amount</th><th>Sender</th><th>Match</th><th>SteamaCo transaction</th></tr></thead>
         <tbody>{#each finance.deposits as entry (entry.id)}
@@ -45,8 +53,8 @@
     {#if finance.close}
       <p>Recorded by {finance.close.actor} on {formatDateTime(finance.close.closed_at)} WAT.</p>
       <p>{finance.close.note}</p>
-      <p>The saved close records {finance.close.snapshot.deposits.length} deposits and {finance.close.snapshot.unmatchedOrders.length} orders without a matching deposit.</p>
-    {:else if finance.deposits.length}
+      <p>The saved close records {finance.close.snapshot.deposits.length} deposits, {finance.close.snapshot.debits?.length ?? 0} outgoing payments and {finance.close.snapshot.unmatchedOrders.length} orders without a matching deposit.</p>
+    {:else if finance.deposits.length || finance.debits?.length}
       <form method="POST" action={'?/operation&view=finance&date=' + finance.date} class="stack">
         <input type="hidden" name="operation" value="finance/close" /><input type="hidden" name="date" value={finance.date} />
         <label>Closing note and any unresolved differences<textarea name="note" rows="3" minlength="3" maxlength="2000" required></textarea></label>
@@ -54,35 +62,6 @@
       </form>
     {:else}<p>Import a bank statement to record the reconciliation for this day.</p>{/if}
   </section>
-{:else if view === 'support'}
-  <section class="panel">
-    <h2>Customer support cases</h2>
-    {#each workspace.cases as item (item.id)}
-      <div class="split"><a href={'?view=support&case=' + item.id}>{item.subject}</a>
-        <span>{item.email} · {item.digital_number} · {caseStatus[item.status]}</span></div>
-    {:else}<p>No cases to review.</p>{/each}
-  </section>
-  {#if thread}
-    <section class="panel">
-      <h2>{thread.case.subject}</h2>
-      <p>{thread.case.email} · Meter {thread.case.digital_number}</p>
-      {#if thread.case.order_id && workspace.access.finance}<a href={'/prepaid-purchases?id=' + thread.case.order_id}>{thread.case.order_reference}</a>
-      {:else if thread.case.order_reference}<p>{thread.case.order_reference}</p>{/if}
-      {#each thread.messages as item (item.id)}
-        <article><strong>{item.from_staff ? 'MicroAccess' : 'Customer'}</strong><small>{formatDateTime(item.created_at)} WAT</small>
-          <p>{item.message}</p>
-          {#if item.file_type}<a href={'/prepaid-purchases/file/' + thread.case.id + '/' + item.id}>Download attachment</a>{/if}</article>
-      {/each}
-      <form method="POST" action={'?/operation&view=support&case=' + thread.case.id} class="stack">
-        <input type="hidden" name="operation" value="cases/reply" /><input type="hidden" name="id" value={thread.case.id} />
-        <label>Reply<textarea name="message" rows="4" minlength="3" maxlength="2000" required></textarea></label>
-        <label>Case status<select name="status" value={thread.case.status}>
-          {#each Object.entries(caseStatus) as [key,label] (key)}<option value={key}>{label}</option>{/each}
-        </select></label>
-        <button type="submit">Send reply</button>
-      </form>
-    </section>
-  {/if}
 {:else if view === 'notices'}
   <section class="panel">
     <h2>Publish a customer notice</h2>
@@ -167,8 +146,8 @@
   .table { overflow: auto; } table { width: 100%; min-width: 38rem; border-collapse: collapse; }
   th,td { text-align: left; padding: .55rem; border-bottom: 1px solid var(--line-soft); overflow-wrap: anywhere; }
   h2,p { margin: 0; } h2 { color: var(--navy); font-size: 1.05rem; }
-  p,small,label,span { color: var(--text-muted); font-size: .84rem; } small { display: block; }
-  p { white-space: pre-wrap; overflow-wrap: anywhere; } article,details,.split { border-top: 1px solid var(--line-soft); padding: .55rem 0; }
+  p,small,label,span { color: var(--text-muted); font-size: var(--type-body); } small { display: block; }
+  p { white-space: pre-wrap; overflow-wrap: anywhere; } details,.split { border-top: 1px solid var(--line-soft); padding: .55rem 0; }
   summary { cursor: pointer; font-weight: 700; margin-bottom: .45rem; }
   .split,.row { display: flex; flex-wrap: wrap; gap: .65rem; align-items: end; } .split { justify-content: space-between; align-items: center; }
   .stack,label { display: grid; gap: .3rem; } .stack { gap: .65rem; }

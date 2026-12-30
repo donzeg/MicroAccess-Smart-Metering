@@ -3,10 +3,11 @@ import { seesSite, staffView } from '../administration/access.js';
 import { activeBrand, agreedTariff, collectionAccount, purchasePolicy } from '../administration/settings.js';
 import { markTransferPaid, openChange, transact, uniqueViolation } from '../administration/approval.js';
 import { createHmac, randomInt } from 'node:crypto';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import jwt from 'jsonwebtoken';
 import type { Pool } from 'pg';
 import { z } from 'zod';
+import { customerDevices } from './deviceSessions.js';
 import { registerCustomerWorkspace } from './customerWorkspace.js';
 import { bankReference } from './finance.js';
 import { PortalNotifications } from './notifications.js';
@@ -27,6 +28,7 @@ interface Options {
   notificationEmail?: PortalEmail | null;
   publicOrigin?: string | null;
   adminUser?: string;
+  staffOrigin?: string;
   sender?: string | null;
   verifySender?: AdminOptions['verifySender'];
   inventory?: AdminOptions['inventory'];
@@ -55,7 +57,7 @@ const newOrder = z.object({
   tariffKobo: z.number().int().positive()
 });
 
-export async function registerCustomerPortal(app: FastifyInstance, { pool, jwtSecret, mailer, gateway, manualAccount = null, vending, notificationEmail = null, publicOrigin = null, adminUser = 'admin', sender = null, verifySender, inventory }: Options) {
+export async function registerCustomerPortal(app: FastifyInstance, { pool, jwtSecret, mailer, gateway, manualAccount = null, vending, notificationEmail = null, publicOrigin = null, adminUser = 'admin', staffOrigin, sender = null, verifySender, inventory }: Options) {
   const staff = [app.verifyJwt, permit(pool,'payments')];
   const operators = [app.verifyJwt, permit(pool,'operator','admin')];
   const notifications = new PortalNotifications(pool,vending,notificationEmail,publicOrigin);
@@ -105,13 +107,19 @@ export async function registerCustomerPortal(app: FastifyInstance, { pool, jwtSe
     if (typeof claims === 'string' || typeof claims.sub !== 'string') return null;
     const state = (await pool.query<{suspended:boolean; session_version:string}>(
       'SELECT suspended,session_version FROM msm_admin_customer_access WHERE email=$1',[claims.sub])).rows[0];
-    return state?.suspended || state?.session_version !== claims.sessionVersion ? null : claims.sub;
+    if (state?.suspended || state?.session_version !== claims.sessionVersion) return null;
+    if (claims.deviceId) {
+      const session = await pool.query(`SELECT 1 FROM msm_customer_device_sessions
+        WHERE id=$1 AND email=$2 AND expires_at>NOW()`, [claims.deviceId, claims.sub]);
+      if (!session.rowCount) return null;
+    }
+    return claims.sub;
   }
 
   registerCustomerWorkspace(app,pool,vending,customerPath,subject);
   registerStaffWorkspace(app,pool,opsPath,jwtSecret,manualAccount,vending);
   registerAdministration(app,{pool,ownerName:adminUser,manualAccount,sender,verifySender,inventory,
-    gateway:!!gateway,email:!!mailer,wake:processOrders});
+    staffMail:notificationEmail,staffOrigin,gateway:!!gateway,email:!!mailer,wake:processOrders});
 
   app.get(`${customerPath}/availability`, async () => {
     const {checkoutGateway,bank}=await paymentOptions();
@@ -156,7 +164,9 @@ export async function registerCustomerPortal(app: FastifyInstance, { pool, jwtSe
     return { sent: true };
   });
 
-  app.post(`${customerPath}/email/verify`, { onRequest: app.rateLimitGuard('auth_login') }, async (request, reply) => {
+  const createDevice = customerDevices(app, pool, customerPath, jwtSecret, audience);
+  async function verifyCode(request: FastifyRequest, reply: FastifyReply, mobile: boolean) {
+    reply.header('Cache-Control', 'no-store');
     const body = checkCode.safeParse(request.body);
     if (!body.success) return reply.code(400).send({ message: 'Enter the six-digit verification code.' });
     const { email, digitalNumber, code } = body.data;
@@ -174,9 +184,15 @@ export async function registerCustomerPortal(app: FastifyInstance, { pool, jwtSe
     if (!codeResult.rows[0]?.accepted) {
       return reply.code(401).send({ message: 'This code is invalid or expired. Request a new code to try again.' });
     }
+    if (mobile) {
+      return createDevice(email, codeResult.rows[0].session_version);
+    }
     const expiresIn = 60 * 60 * 6;
     return { token: jwt.sign(codeResult.rows[0].session_version ? {sessionVersion:codeResult.rows[0].session_version} : {}, jwtSecret, { subject: email, audience, algorithm: 'HS256', expiresIn }), expiresIn };
-  });
+  }
+  const verifyOptions = { onRequest: app.rateLimitGuard('auth_login') };
+  app.post(`${customerPath}/email/verify`, verifyOptions, (request, reply) => verifyCode(request, reply, false));
+  app.post(`${customerPath}/mobile/verify`, verifyOptions, (request, reply) => verifyCode(request, reply, true));
 
   app.get(`${customerPath}/account`, { onRequest: app.rateLimitGuard('reads') }, async (request, reply) => {
     const email = await subject(request);

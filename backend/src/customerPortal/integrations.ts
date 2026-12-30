@@ -106,18 +106,21 @@ export const sendCustomerCode = async (key: string, from: string, to: string, co
 };
 
 export interface PortalEmail {
-  send(to: string, subject: string, message: string, id: string): Promise<string>;
+  send(to: string, subject: string, message: string, id: string, options?: {
+    html: string; attachments: { filename: string; content: string }[];
+  }): Promise<string>;
   status(id: string): Promise<string | null>;
 }
 
 export function resendPortalEmail(key: string, from: string): PortalEmail {
   const headers = { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' };
   return {
-    async send(to, subject, message, id) {
+    async send(to, subject, message, id, options) {
       const response = await fetch('https://api.resend.com/emails', {
         method: 'POST', headers: { ...headers, 'Idempotency-Key': 'msm-portal/' + id },
         redirect: 'error', signal: AbortSignal.timeout(10_000),
-        body: JSON.stringify({ from, to, subject, text: message, tags: [{ name: 'application', value: 'msm-customer-portal' }] })
+        body: JSON.stringify({ from, to, subject, text: message, ...options,
+          tags: [{ name: 'application', value: options ? 'msm-staff' : 'msm-customer-portal' }] })
       });
       if (!response.ok) throw new CustomerEmailDeliveryError(response.status, 'notification_send_failed');
       return z.object({ id: z.string().min(1) }).parse(await response.json()).id;

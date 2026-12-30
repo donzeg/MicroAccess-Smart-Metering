@@ -16,6 +16,15 @@ describe('customer portal banking and usage boundaries', () => {
     expect(csv([['=1+1',-50]])).toBe('"\'=1+1","-50"\r\n');
   });
 
+  it('distinguishes outgoing AEDC transfers from bank deposits', () => {
+    const debit = 'Date,Reference,Amount,Beneficiary\n2026-11-18,AEDC-123456,2304599.17,AEDC';
+    expect(parseBankCredits(debit,true)).toEqual([
+      {date:'2026-11-18',reference:'AEDC123456',amountKobo:230459917,sender:'AEDC'}
+    ]);
+    expect(()=>parseBankCredits(debit)).toThrow(/Sender/);
+    expect(()=>parseBankCredits(debit.replace('2304599.17','-2304599.17'),true)).toThrow(/Invalid debit/);
+  });
+
   it('retains the vendor reference for staff and uses MicroAccess wording in customer purchases', () => {
     const order = {
       customer_name: 'Meter at MicroAccess', provider_transaction_id: 'vendor-reference-0001',

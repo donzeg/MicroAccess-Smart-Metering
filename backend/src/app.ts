@@ -1,9 +1,13 @@
-import { setting } from './administration/settings.js';
+import { registerStaffConfirmation } from './staff/groupNotifications.js';
+import { registerProfiles } from './staff/routes.js';
+import { startStaffWorker } from './staff/worker.js';
+import { emailFrom } from './administration/settings.js';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 
 import { PaystackCustomerGateway, resendPortalEmail, sendCustomerCode } from './customerPortal/integrations.js';
 import { registerCustomerPortal } from './customerPortal/routes.js';
+import { registerExecutiveRoutes } from './routes/executive.js';
 import { env } from './config/env.js';
 import { validateRuntimeConfiguration } from './config/runtimeValidation.js';
 import { authPlugin } from './plugins/auth.js';
@@ -124,7 +128,7 @@ export const buildApp = (): FastifyInstance => {
   app.decorate(
     'steamaIntelligenceService',
     steamaReadOnlyClient && steamaOperationsService
-      ? new SteamaIntelligenceService(steamaReadOnlyClient, steamaOperationsService)
+      ? new SteamaIntelligenceService(steamaReadOnlyClient, steamaOperationsService, undefined, pool)
       : null
   );
   app.decorate('aedcBillService', new AedcBillService(aedcBillRepository));
@@ -231,11 +235,33 @@ export const buildApp = (): FastifyInstance => {
   app.register(authPlugin,{pool});
   app.register(rateLimitPlugin);
   app.register(registerHealthRoutes);
-  app.register(registerAuthRoutes);
-  app.register(registerAedcBillRoutes);
+  app.register(registerAuthRoutes, { pool });
+  app.register(registerAedcBillRoutes, { pool });
+  if (pool) {
+    const executivePool = pool;
+    app.register(async (instance) => { registerExecutiveRoutes(instance, executivePool); });
+  }
   if (env.operationMode === 'phase1_read_only') {
     app.register(registerSteamaOperationsRoutes);
     app.register(registerSteamaIntelligenceRoutes);
+  }
+  if (pool) {
+    const staffPool = pool;
+    const key = process.env.RESEND_API_KEY?.trim();
+    const sender = process.env.MSM_CUSTOMER_EMAIL_FROM?.trim();
+    const origin = new URL(process.env.MSM_PUBLIC_ORIGIN || 'http://127.0.0.1:4173').origin;
+    const mail = key && sender ? {
+      send: async (...args: Parameters<ReturnType<typeof resendPortalEmail>['send']>) => {
+        const from = await emailFrom(staffPool,sender);
+        return resendPortalEmail(key,from).send(...args);
+      },
+      status: resendPortalEmail(key,sender).status
+    } : null;
+    app.register(async instance => {
+      registerProfiles(instance,staffPool,mail,origin);
+      registerStaffConfirmation(instance,staffPool);
+      if (mail) startStaffWorker(instance,staffPool,mail,origin);
+    });
   }
   if (pool && steamaOperationsService) {
     const resendKey = process.env.RESEND_API_KEY?.trim();
@@ -257,9 +283,10 @@ export const buildApp = (): FastifyInstance => {
     const manualAccount = bankName && accountName && accountNumber && /^\d{10}$/.test(accountNumber)
       ? { bankName, accountName, accountNumber }
       : null;
-    const customerSender = async () => (await setting(pool,'sender',{from:sender ?? ''})).from;
+    const customerSender = () => emailFrom(pool,sender ?? '');
     app.register(registerCustomerPortal, {
       pool, jwtSecret: env.jwtSecret, gateway, manualAccount, adminUser: env.appUser,
+      staffOrigin: new URL(process.env.MSM_PUBLIC_ORIGIN || 'http://127.0.0.1:4173').origin,
       sender: sender ?? null,
       verifySender: resendKey ? async address => {
         try {

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { InMemoryAedcBillRepository } from '../../src/repositories/inMemoryAedcBillRepository.js';
+import { parseInvoice } from '../../src/services/aedcOcr.js';
+import { billInput } from '../../src/services/aedcInput.js';
 import { AedcBillService } from '../../src/services/aedcBillService.js';
 import { AedcBillConflictError, type AedcBillInput } from '../../src/types/aedcBill.js';
 
@@ -56,5 +58,29 @@ describe('AedcBillService', () => {
     const service = new AedcBillService(new InMemoryAedcBillRepository());
     await service.record(novemberBill, 'management:test');
     await expect(service.record(novemberBill, 'management:test')).rejects.toBeInstanceOf(AedcBillConflictError);
+  });
+});
+
+describe('AEDC invoice review', () => {
+  it('keeps the credit, invoice and printed payment history distinct', () => {
+    const parsed = parseInvoice(
+      'Electricity Bill Number 0000078\nBilling Range 01/10/2026 - 01/11/2026\nBilling Cycle November 2026\n' +
+      'Due Date 18/11/2026\nCurrent Bill N2,304,599.51\nPayment N1,969,771.00\nNet Arrears N-0.34\nTotal Amount Due N2,304,599.17',
+      '200400184918 722945450',
+      '151214.0 140981.0 1.0 10233.0\nElectricity bill 10233.0 kWh 209.50 N2,143,813.50\nVAT 7.5% of Electricity bill 0.075 N160,786.01',
+      '4/11/2026 N2,304,599.51 23/10/2026 N1,969,771.00'
+    );
+    const invoice = billInput.parse({...parsed.bill,sourceReference:novemberBill.sourceReference,history:parsed.history});
+    expect(invoice).toMatchObject(novemberBill);
+    expect(invoice.history).toEqual([
+      {kind:'bill',date:'2026-11-04',amountKobo:230459951},
+      {kind:'payment',date:'2026-10-23',amountKobo:196977100}
+    ]);
+  });
+
+  it('requires review of missing amounts instead of saving them as zero', () => {
+    expect(billInput.safeParse({...novemberBill,totalAmountDueNgn:null}).success).toBe(false);
+    expect(billInput.safeParse({...novemberBill,paymentNgn:''}).success).toBe(false);
+    expect(billInput.safeParse({...novemberBill,paymentNgn:0}).success).toBe(true);
   });
 });

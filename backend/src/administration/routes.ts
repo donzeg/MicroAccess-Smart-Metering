@@ -4,14 +4,19 @@ import { z } from 'zod';
 import { permit, passwordHash } from '../customerPortal/permissions.js';
 import type { ManualTransferAccount } from '../customerPortal/orders.js';
 import { lagosDay } from '../customerPortal/meterViews.js';
+import { assignGroup, assignmentAccess, groupInput, inviteStaff } from '../staff/groupNotifications.js';
+import { availableTopics, identityFor, topics, topicKeys } from '../staff/preferences.js';
+import type { PortalEmail } from '../customerPortal/integrations.js';
+import { auditHistory, auditFilters } from './auditHistory.js';
 import { can, seesSite, staffRoles, staffView } from './access.js';
 import { financialChanges, markTransferPaid, openChange, transact, uniqueViolation, type Change } from './approval.js';
-import { activeBrand, agreedTariff, audit, collectionAccount, policyInput, purchasePolicy, setting, validKobo } from './settings.js';
+import { activeBrand, agreedTariff, audit, collectionAccount, policyInput, purchasePolicy, setting, validKobo, emailSender, senderName } from './settings.js';
 
 const userName = z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9._-]{2,63}$/);
 const siteName = z.string().trim().min(1).max(200);
 const reason = z.string().trim().min(3).max(1000);
 const staffInput = z.object({
+  workEmail: z.union([z.email().max(254),z.literal('')]).optional(),
   username: userName, roles: z.array(z.enum(staffRoles)).nonempty().max(staffRoles.length),
   sites: z.array(siteName).nonempty().max(50).nullable(), active: z.boolean(), password: z.string().max(128).default('')
 }).refine(value => value.password.length === 0 || value.password.length >= 14);
@@ -33,6 +38,8 @@ export interface AdminOptions {
   sender: string | null;
   gateway: boolean;
   email: boolean;
+  staffMail?: PortalEmail | null;
+  staffOrigin?: string;
   wake: () => void;
   verifySender?: (address: string) => Promise<boolean>;
   inventory?: () => Promise<{
@@ -60,15 +67,17 @@ export function registerAdministration(app: FastifyInstance, options: AdminOptio
     const access = request.staffAccess!;
     const rights = staffView(access);
     if (!rights.administrators) return forbidden(reply);
-    const query = z.object({ view:z.enum(['users','sites','settings','approvals','audit','integrations','overview']).default('overview'),
-      site:siteName.optional(), from:z.iso.date().optional(), to:z.iso.date().optional() }).safeParse(request.query);
+    const query = z.object({ view:z.enum(['users','sites','settings','approvals','audit','integrations','overview']).optional(),
+      site:siteName.optional(), from:z.iso.date().optional(), to:z.iso.date().optional(), ...auditFilters }).safeParse(request.query);
     if (!query.success) return reply.code(400).send({message:'Select a valid administrative view and date range.'});
-    const { view,site,from = lagosDay(Date.now()),to = lagosDay(Date.now()) } = query.data;
-    if (from > to) return reply.code(400).send({message:'The start date must precede the end date.'});
+    const { site,from = lagosDay(Date.now()),to = lagosDay(Date.now()) } = query.data;
+    if (from > to && (query.data.view !== 'audit' || (query.data.from && query.data.to))) return reply.code(400).send({message:'The start date must precede the end date.'});
     const accessByView = { users:can(access,'admin','support'),sites:can(access,'admin','operator'),settings:can(access,'admin','payments','operator'),
       approvals:can(access,'payments','approver','admin','operator'),audit:can(access,'admin','audit'),
-      integrations:can(access,'admin','operator','management','audit'),overview:true };
-    if (!accessByView[view] || (site && !seesSite(access,site))) return forbidden(reply);
+      integrations:can(access,'admin','operator','audit'),overview:true };
+    const views = ['users','sites','settings','approvals','audit','integrations'] as const;
+    const view = query.data.view ?? views.find((key) => accessByView[key]);
+    if (!view || !accessByView[view] || (site && !seesSite(access,site))) return forbidden(reply);
     async function listSites(includeInventory: boolean) {
       const base = (await pool.query<{key:string; site_name:string; display_name:string; floors:string[]}>(`
         SELECT key,site_name,display_name,floors FROM msm_admin_sites
@@ -89,7 +98,9 @@ export function registerAdministration(app: FastifyInstance, options: AdminOptio
     const base = { access:rights, accessByView, sites, view, site:site ?? '', from,to };
     const visibleSites = site ? [scoped(site)] : access.sites;
     if (view === 'users') {
-      const staff = can(access,'admin') ? (await pool.query(`SELECT username,permissions,sites,active FROM msm_portal_staff
+      const staff = can(access,'admin') ? (await pool.query(`SELECT username,permissions,sites,active,p.email AS "workEmail",
+        coalesce(p.invitation_email,p.pending_email) AS "pendingEmail",p.assigned
+        FROM msm_portal_staff s LEFT JOIN msm_staff_profiles p ON p.identity='portal_staff:'||s.username
         WHERE ($1::text[] IS NULL OR (sites IS NOT NULL AND sites <@ $1))
         AND ($2::boolean OR NOT permissions && $3::text[]) ORDER BY username`,[access.sites,access.owner,privileged])).rows : [];
       const customers = (await pool.query(`SELECT m.email,m.site_name, COUNT(*) FILTER (WHERE m.active)::int AS meters,
@@ -99,7 +110,11 @@ export function registerAdministration(app: FastifyInstance, options: AdminOptio
           AND (other.site_name IS NULL OR NOT lower(other.site_name)=ANY($1))))
         GROUP BY m.email,m.site_name,a.suspended
         ORDER BY m.email LIMIT 250`,[visibleSites])).rows;
-      return {...base, staff, customers, manageStaff:can(access,'admin'), ownerName:access.owner ? ownerName : null};
+      const notificationTopics = can(access,'admin') ? topicKeys.map(key=>({
+        key,label:topics[key][0],frequencies:topics[key].slice(1)
+      })) : [];
+      return {...base, staff:staff.map(row=>({...row,available:availableTopics(assignmentAccess(row.username,row.permissions,row.sites))})),
+        notificationTopics, customers, manageStaff:can(access,'admin'), ownerName:access.owner ? ownerName : null};
     }
     if (view === 'sites') {
       return {...base, meters:(inventory?.meters ?? []).filter(meter=>seesSite(access,meter.siteName))
@@ -118,13 +133,12 @@ export function registerAdministration(app: FastifyInstance, options: AdminOptio
       }))};
     }
     if (view === 'audit') {
-      return {...base, audit:(await pool.query(`SELECT id,actor,action,target,detail,created_at,site_name FROM msm_portal_audit
-        WHERE ($1::text[] IS NULL OR lower(site_name)=ANY($1)) ORDER BY id DESC LIMIT 200`,[visibleSites])).rows};
+      return {...base, ...await auditHistory(pool, visibleSites, query.data)};
     }
     if (view === 'settings') {
       const [brand,policy,collection,sender,tariff] = await Promise.all([
         activeBrand(pool),purchasePolicy(pool),collectionAccount(pool,manualAccount),
-        setting(pool,'sender',{from:options.sender}),agreedTariff(pool,site)
+        emailSender(pool,options.sender),agreedTariff(pool,site)
       ]);
       const history = (await pool.query(`SELECT id,name,site_key,effective_at,changed_by,
         CASE WHEN name='collection' THEN (value - 'accountNumber') || jsonb_build_object('accountEnding',right(value->>'accountNumber',4))
@@ -135,21 +149,40 @@ export function registerAdministration(app: FastifyInstance, options: AdminOptio
         sender:access.sites===null ? sender : null, tariff, history};
     }
     if (view === 'integrations') {
-      const mail = (await pool.query(`SELECT count(*) FILTER(WHERE n.delivery_status='queued')::int AS queued,
-        count(*) FILTER(WHERE n.delivery_status IN ('bounced','send_failed','failed','suppressed'))::int AS failures,
-        max(n.created_at) FILTER(WHERE n.delivery_status='delivered') AS last_delivery
-        FROM msm_portal_notifications n WHERE ($1::text[] IS NULL OR EXISTS (SELECT 1 FROM msm_customer_meters m
-          WHERE m.email=n.email AND lower(m.site_name)=ANY($1)))`,[visibleSites])).rows[0];
-      return {...base, integrations:{ meterInventoryAt:inventory?.retrievedAt ?? null,emailConfigured:options.email,
-        automaticPaymentConfigured:options.gateway,manualPaymentConfigured:Boolean(await collectionAccount(pool,manualAccount)), mail }};
+      const staffIdentity = visibleSites === null ? null : identityFor(request.user!.role,access.actor);
+      const [customer,staff,account,policy] = await Promise.all([
+        pool.query(`SELECT count(*) FILTER(WHERE n.delivery_status='queued')::int AS queued,
+          count(*) FILTER(WHERE n.delivery_status IN ('bounced','send_failed','failed','suppressed','complained'))::int AS failures,
+          count(*) FILTER(WHERE n.delivery_status IN ('delivered','opened','clicked'))::int AS delivered,
+          max(n.created_at) FILTER(WHERE n.delivery_status IN ('delivered','opened','clicked')) AS last_delivery,
+          (array_agg(CASE WHEN n.event_key LIKE 'receipt/%' THEN 'Meter top-up receipt' END ORDER BY n.created_at DESC)
+            FILTER(WHERE n.delivery_status IN ('delivered','opened','clicked')))[1] AS last_receipt
+          FROM msm_portal_notifications n WHERE ($1::text[] IS NULL OR EXISTS (SELECT 1 FROM msm_customer_meters m
+            WHERE m.email=n.email AND lower(m.site_name)=ANY($1)))`,[visibleSites]),
+        pool.query(`SELECT count(*) FILTER(WHERE status='queued')::int AS queued,
+          count(*) FILTER(WHERE status='failed')::int AS failures,
+          count(*) FILTER(WHERE status='delivered')::int AS delivered,
+          max(created_at) FILTER(WHERE status='delivered') AS last_delivery
+          FROM msm_staff_delivery WHERE $1::text IS NULL OR identity=$1`,[staffIdentity]),
+        collectionAccount(pool,manualAccount),
+        purchasePolicy(pool)
+      ]);
+      return {...base, integrations:{
+        meterInventoryAt:inventory?.retrievedAt ?? null,
+        emailConfigured:options.email,staffEmailConfigured:!!options.staffMail,
+        automaticPaymentConfigured:options.gateway,manualPaymentConfigured:Boolean(account),
+        manualEnabled:policy.manualEnabled, gatewayEnabled:policy.gatewayEnabled,
+        mail:customer.rows[0],staffMail:staff.rows[0],personalStaffHistory:staffIdentity!==null
+      }};
     }
     const summary = (await pool.query(`WITH times AS (SELECT ($1::date::timestamp AT TIME ZONE 'Africa/Lagos') AS starts,
       (($2::date+1)::timestamp AT TIME ZONE 'Africa/Lagos') AS stops),
       orders AS (SELECT o.* FROM msm_customer_orders o WHERE ($3::text[] IS NULL OR lower(o.site_name)=ANY($3))),
       refunds AS (SELECT r.*,o.amount_kobo FROM msm_portal_refunds r JOIN orders o ON o.id=r.order_id),
-      bank AS (SELECT b.amount_kobo,EXISTS(SELECT 1 FROM orders o WHERE o.transfer_reference=b.reference
+      bank AS (SELECT b.amount_kobo,EXISTS(SELECT 1 FROM finance_payouts p WHERE p.deposit_id=b.id) OR EXISTS(SELECT 1 FROM orders o WHERE o.transfer_reference=b.reference
         AND o.transfer_account->>'accountNumber'=b.account_number AND lower(o.transfer_account->>'bankName')=lower(b.bank_name))
-        AS matched FROM msm_portal_bank_entries b WHERE b.booked_on BETWEEN $1::date AND $2::date)
+        AS matched FROM msm_portal_bank_entries b WHERE b.booked_on BETWEEN $1::date AND $2::date
+        AND NOT EXISTS(SELECT 1 FROM finance_exclusions WHERE direction='credit' AND bank_id=b.id))
 
       SELECT (SELECT COALESCE(sum(amount_kobo),0) FROM orders,times WHERE paid_at>=starts AND paid_at<stops) AS payments,
         (SELECT COALESCE(sum(amount_kobo),0) FROM orders,times WHERE credited_at>=starts AND credited_at<stops) AS credits,
@@ -177,6 +210,16 @@ export function registerAdministration(app: FastifyInstance, options: AdminOptio
     return {...base, summary};
   });
 
+  route('POST','/group-notifications',async (request,reply)=>{
+    const access = request.staffAccess!;
+    if (!can(access,'admin')) return forbidden(reply);
+    const parsed = groupInput.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({message:'Select staff, notifications and a valid schedule.'});
+    const problem = await transact(pool,db=>assignGroup(db,access,parsed.data,privileged));
+    if (problem) return reply.code(403).send({message:problem});
+    return {saved:true};
+  });
+
   route('POST','/staff',async (request,reply) => {
     const access = request.staffAccess!;
     if (!can(access,'admin')) return forbidden(reply);
@@ -185,10 +228,15 @@ export function registerAdministration(app: FastifyInstance, options: AdminOptio
       return reply.code(400).send({message:'Enter another staff username, roles, and a password of at least 14 characters for new staff.'});
     }
     const { username,active,password } = parsed.data;
+    const workEmail = parsed.data.workEmail?.toLowerCase();
     const roles=[...new Set(parsed.data.roles)];
     const sites=parsed.data.sites ? [...new Set(parsed.data.sites.map(scoped))].sort() : null;
     if ((!sites && access.sites!==null) || sites?.some(site=>!seesSite(access,site)) ||
         (roles.includes('owner') && sites!==null) || (!access.owner && roles.some(role=>privileged.some(key=>key===role)))) return forbidden(reply);
+    if (roles.includes('revenue_reports') && (!access.owner || sites!==null)) return forbidden(reply);
+    if (workEmail && active && (!options.staffMail || !options.staffOrigin)) {
+      return reply.code(503).send({message:'Staff email invitations are unavailable.'});
+    }
     const passwordDigest=password ? await passwordHash(password) : null;
     const result = await transact(pool,async db=>{
       await db.query('SELECT pg_advisory_xact_lock(hashtext($1))',['msm-staff:'+username]);
@@ -196,6 +244,7 @@ export function registerAdministration(app: FastifyInstance, options: AdminOptio
         'SELECT permissions,sites,active FROM msm_portal_staff WHERE username=$1 FOR UPDATE',[username])).rows[0];
       if (before && ((!before.sites && access.sites!==null) || before.sites?.some(site=>!seesSite(access,site)) ||
            (!access.owner && before.permissions.some(role=>privileged.some(key=>key===role))))) return 403;
+      if (!access.owner && before?.permissions.includes('revenue_reports')) return 403;
       if (!before && !passwordDigest) return 400;
       if (sites) {
         const known=await db.query(`SELECT key FROM msm_admin_sites WHERE key=ANY($1)
@@ -207,10 +256,21 @@ export function registerAdministration(app: FastifyInstance, options: AdminOptio
       [username,roles,sites,active,passwordDigest]);
       else await db.query(`INSERT INTO msm_portal_staff(username,password_hash,role,permissions,sites,active)
         VALUES($1,$2,'support',$3,$4,$5)`,[username,passwordDigest,roles,sites,active]);
-      await audit(db,access.actor,'staff.saved',username,{before:before??null,after:{roles,sites,active},passwordReset:Boolean(passwordDigest)});
-      return 200;
-    });
+      const identity = 'portal_staff:'+username;
+      const eligible = availableTopics(assignmentAccess(username,roles,sites));
+      await db.query(`UPDATE msm_staff_profiles SET
+        assigned=COALESCE((SELECT jsonb_object_agg(key,value) FROM jsonb_each(assigned)
+          WHERE key=ANY($2::text[])),'{}'),revision=gen_random_uuid(),incidents='{}',
+        invitation_hash=CASE WHEN $3 THEN invitation_hash END,invitation_email=CASE WHEN $3 THEN invitation_email END,
+        invitation_until=CASE WHEN $3 THEN invitation_until END WHERE identity=$1`,[identity,eligible,active]);
+      const invited = workEmail && active ? await inviteStaff(db,username,workEmail,options.staffMail!,options.staffOrigin!) : false;
+      await audit(db,access.actor,'staff.saved',username,{before:before??null,after:{roles,sites,active},
+        passwordReset:Boolean(passwordDigest),invitationSent:!!invited});
+      return invited ? 201 : 200;
+    }).catch(()=>503);
     if (result === 403) return forbidden(reply);
+    if (result === 503) return reply.code(503).send({message:'Could not save staff access or send the invitation. Try again.'});
+    if (result === 201) return {saved:true,invited:true};
     if (result !== 200) return reply.code(result).send({message:result===422 ? 'Add the site to Administration before assigning access.' : 'Enter a password for the new staff account.'});
     return {saved:true};
   });
@@ -248,6 +308,7 @@ export function registerAdministration(app: FastifyInstance, options: AdminOptio
         ON CONFLICT(email) DO UPDATE SET suspended=CASE WHEN $2='revoke' THEN msm_admin_customer_access.suspended
           ELSE excluded.suspended END,session_version=gen_random_uuid()`,[email,action]);
       await db.query('DELETE FROM msm_customer_email_codes WHERE email=$1',[email]);
+      await db.query('DELETE FROM msm_customer_device_sessions WHERE email=$1',[email]);
       await audit(db,access.actor,'customer.'+action,email,{before:before??null,reason:input.data.reason},meters[0].site_name);
       return true;
     });
@@ -279,6 +340,23 @@ export function registerAdministration(app: FastifyInstance, options: AdminOptio
       [{name,address,logo:logo??before.logo},access.actor]);
       await audit(db,access.actor,'branding.updated','customer-portal',{ before:{name:before.name,address:before.address},
         after:{name,address},logoUpdated:Boolean(logo),reason:input.data.reason });
+    });
+    return {saved:true};
+  });
+
+  route('POST','/sender-name',async (request,reply) => {
+    const access=request.staffAccess!;
+    if (access.sites!==null || !can(access,'admin')) return forbidden(reply);
+    const input=z.object({name:senderName}).safeParse(request.body);
+    if (!input.success) return reply.code(400).send({message:'Use 1–100 characters for the sender name. Leave out brackets, quotes, commas and line breaks.'});
+    const {name}=input.data;
+    await transact(pool,async db=>{
+      await db.query('SELECT pg_advisory_xact_lock(hashtext($1))',['msm-settings:sender:all-sites']);
+      const before=await emailSender(db,options.sender);
+      if (before.name===name) return;
+      const after={...before,name};
+      await db.query("INSERT INTO msm_admin_settings(name,value,changed_by) VALUES('sender',$1,$2)",[after,access.actor]);
+      await audit(db,access.actor,'settings.sender_name','all-sites',{before,after});
     });
     return {saved:true};
   });
@@ -336,7 +414,12 @@ export function registerAdministration(app: FastifyInstance, options: AdminOptio
             }
           } else {
             await db.query('SELECT pg_advisory_xact_lock(hashtext($1))',['msm-settings:'+change.kind+':'+change.target]);
-            const previous=await setting(db,change.kind,change.kind==='collection' ? manualAccount : null,change.site_name);
+            const previous = change.kind==='sender'
+              ? await emailSender(db,options.sender)
+              : await setting(db,change.kind,change.kind==='collection' ? manualAccount : null,change.site_name);
+            const after = change.kind==='sender'
+              ? {...previous,from:change.payload.from}
+              : change.payload;
             const effectiveAt=change.kind==='tariff' ? String(change.payload.effectiveAt) : null;
             if (effectiveAt && Date.parse(effectiveAt)<=Date.now()) return 'stale';
             if (change.kind==='collection' && previous) {
@@ -345,8 +428,8 @@ export function registerAdministration(app: FastifyInstance, options: AdminOptio
             }
             await db.query(`INSERT INTO msm_admin_settings(name,site_key,value,effective_at,changed_by,change_id)
               VALUES($1,$2,$3,coalesce($4::timestamptz,now()),$5,$6)`,
-            [change.kind,change.site_name?.toLowerCase() ?? '',change.payload,effectiveAt,access.actor,id]);
-            await audit(db,access.actor,'settings.'+change.kind,change.target,{before:previous,after:change.payload,changeId:id},change.site_name);
+            [change.kind,change.site_name?.toLowerCase() ?? '',after,effectiveAt,access.actor,id]);
+            await audit(db,access.actor,'settings.'+change.kind,change.target,{before:previous,after,changeId:id},change.site_name);
           }
         }
         await db.query(`UPDATE msm_admin_changes SET state=$2,decided_at=NOW(),decided_by=$3,decision_note=$4 WHERE id=$1`,

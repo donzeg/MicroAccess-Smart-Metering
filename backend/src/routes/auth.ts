@@ -1,4 +1,6 @@
 import type { FastifyInstance } from 'fastify';
+import type { Pool } from 'pg';
+import { validPassword } from '../customerPortal/permissions.js';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 
@@ -11,11 +13,11 @@ const loginSchema = z.object({
   role: z.enum(['management', 'customer']).default('management')
 });
 
-const signToken = (payload: { sub: string; role: AuthRole; customerId?: string }): string => {
+const signToken = (payload: { sub: string; role: AuthRole; customerId?: string; sessionVersion?: string }): string => {
   return jwt.sign(payload, env.jwtSecret, { expiresIn: '12h' });
 };
 
-export const registerAuthRoutes = async (app: FastifyInstance): Promise<void> => {
+export const registerAuthRoutes = async (app: FastifyInstance, { pool }: { pool?: Pool | null } = {}): Promise<void> => {
   app.post('/api/v1/auth/login', { onRequest: [app.rateLimitGuard('auth_login')] }, async (request, reply) => {
     const parsed = loginSchema.safeParse(request.body);
     if (!parsed.success) {
@@ -23,13 +25,18 @@ export const registerAuthRoutes = async (app: FastifyInstance): Promise<void> =>
     }
 
     if (parsed.data.role === 'management') {
-      if (parsed.data.username !== env.appUser || parsed.data.password !== env.appPassword) {
+      const owner = pool && (await pool.query('SELECT owner_version, owner_password_hash FROM msm_staff_profiles WHERE identity=$1',
+        ['management:' + env.appUser.trim().toLowerCase()])).rows[0];
+      const valid = owner?.owner_password_hash
+        ? await validPassword(parsed.data.password, owner.owner_password_hash)
+        : parsed.data.password === env.appPassword;
+      if (parsed.data.username !== env.appUser || !valid) {
         return reply.code(401).send({ message: 'Invalid credentials' });
       }
 
       const token = signToken({
         sub: parsed.data.username,
-        role: 'management'
+        role: 'management', sessionVersion: owner?.owner_version ?? undefined
       });
 
       return { token, tokenType: 'Bearer' };

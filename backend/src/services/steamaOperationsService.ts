@@ -1,3 +1,4 @@
+import { emptyCustomerUsage, usagePeriods, type CustomerUsage } from './usagePerformance.js';
 import { randomUUID } from 'node:crypto';
 import { isPrepaidTestReference } from '../utils/prepaidReference.js';
 
@@ -57,8 +58,10 @@ import type {
   SteamaOperationsOverview,
   SteamaRevenueAnalysis,
   SteamaRevenueBucket,
+  SteamaSourceIntervals,
   SteamaSourceTopology,
-  SteamaSourcePower
+  SteamaSourcePower,
+  UsagePerformance
 } from '../types/steamaOperations.js';
 
 export interface SteamaReadOnlyRequester {
@@ -221,6 +224,10 @@ const FRESHNESS_LABELS: Record<MeterFreshnessBucket, string> = {
   never_online: 'Never online',
   unknown: 'Freshness unknown'
 };
+
+const SOURCE_AND_BULK_ROLES: MeterOperationalRole[] = [
+  'grid_source', 'solar_source', 'generator_source', 'distribution_or_bulk'
+];
 
 const ROLE_LABELS: Record<MeterOperationalRole, string> = {
   grid_source: 'Grid source',
@@ -811,6 +818,8 @@ const createEnergyBuckets = (
       solarValueNgn: 0,
       gridValueNgn: 0,
       generatorValueNgn: 0,
+      sourceReadings: { solar: false, grid: false, generator: false },
+      unpricedKwh: 0,
       solarPercent: 0,
       gridPercent: 0,
       generatorPercent: 0,
@@ -1096,8 +1105,10 @@ export class SteamaOperationsService {
   private cachedOverview: CachedOverview | null = null;
   private cachedReadingWindow: CachedReadingWindow | null = null;
   private cachedSourcePower: { value: SteamaSourcePower; expiresAt: number } | null = null;
+  private cachedSourceIntervals: { value: SteamaSourceIntervals; expiresAt: number } | null = null;
   private readonly sourceReadingCadences: NonNullable<SteamaOperationsOptions['sourceReadingCadences']>;
   private readonly cachedEnergyMix = new Map<string, CachedEnergyMix>();
+  private cachedUsagePerformance?: { key: string; value: UsagePerformance; expiresAt: number };
   private readonly cachedRevenueAnalysis = new Map<string, CachedRevenueAnalysis>();
   private readonly cachedFloorAnalysis = new Map<string, CachedFloorAnalysis>();
   private readonly inFlightRequests = new Map<string, Promise<unknown>>();
@@ -1512,12 +1523,6 @@ export class SteamaOperationsService {
     const roleCounts = countBy(meters, (meter) => meter.operationalRole);
     const modelCounts = countBy(meters, (meter) => meter.model || 'Not provided');
     const assignedMeters = meters.filter((meter) => meter.assigned).length;
-    const sourceRoles: MeterOperationalRole[] = [
-      'grid_source',
-      'solar_source',
-      'generator_source',
-      'distribution_or_bulk'
-    ];
     const overview: SteamaOperationsOverview = {
       dataSource: {
         provider: 'SteamaCo',
@@ -1531,7 +1536,7 @@ export class SteamaOperationsService {
         neverOnlineMeters: meters.filter((meter) => meter.freshnessBucket === 'never_online').length,
         assignedMeters,
         unassignedMeters: Math.max(0, meterCollection.count - assignedMeters),
-        sourceMeters: meters.filter((meter) => sourceRoles.includes(meter.operationalRole)).length,
+        sourceMeters: meters.filter((meter) => SOURCE_AND_BULK_ROLES.includes(meter.operationalRole)).length,
         customerLoadMeters: meters.filter((meter) => meter.operationalRole === 'customer_load').length,
         unclassifiedMeters: meters.filter((meter) => meter.operationalRole === 'unknown').length,
         totalCustomers: customerCollection.count,
@@ -1888,6 +1893,47 @@ export class SteamaOperationsService {
     });
   }
 
+  async getSourceIntervals(forceRefresh = false): Promise<SteamaSourceIntervals> {
+    const now = Date.now();
+    const end = floorHour(now);
+    const start = end - 24 * HOUR_MS;
+    const to = new Date(end).toISOString();
+    const cached = this.cachedSourceIntervals;
+    if (!forceRefresh && cached && cached.expiresAt > now && cached.value.to === to) return cached.value;
+
+    return this.runSingleFlight(`source-intervals:${to}:${forceRefresh}`, async () => {
+      const overview = await this.getOverview();
+      const sources = overview.meters.filter(meter => SOURCE_AND_BULK_ROLES.includes(meter.operationalRole));
+      const meters = await Promise.all(sources.map(async (meter): Promise<SteamaSourceIntervals['meters'][number]> => {
+        const identity = { providerId: meter.providerId, meterNumber: meter.meterNumber };
+        try {
+          const usage = await this.getAuthoritativeMeterUsage(meter, start, end, forceRefresh);
+          let latest: AuthoritativeDirectiveReading | null = null;
+          for (const reading of usage.readings) {
+            const time = Date.parse(reading.intervalStart);
+            if (!Number.isFinite(time) || time < start || time + HOUR_MS > end ||
+                !usage.recordedIntervalKeys.has(reading.intervalStart)) continue;
+            if (!latest || reading.intervalStart > latest.intervalStart) latest = reading;
+          }
+          if (!latest) return { ...identity, status: 'missing', interval: null };
+          const intervalStart = Date.parse(latest.intervalStart);
+          return { ...identity, status: 'available', interval: {
+            from: latest.intervalStart, to: new Date(intervalStart + HOUR_MS).toISOString(),
+            kwh: roundEnergy(latest.recordedUsageKwh),
+            sharedSupply: meter.operationalRole === 'grid_source' && intervalStart < this.dedicatedGridFromMs
+          } };
+        } catch {
+          return { ...identity, status: 'unavailable', interval: null };
+        }
+      }));
+      const value = { from: new Date(start).toISOString(), to, meters };
+      if (!this.cachedSourceIntervals || this.cachedSourceIntervals.value.to <= to) {
+        this.cachedSourceIntervals = { value, expiresAt: now + this.cacheTtlMs };
+      }
+      return value;
+    });
+  }
+
   async getEnergyMix(
     period: EnergyMixPeriod,
     forceRefresh = false,
@@ -1900,7 +1946,7 @@ export class SteamaOperationsService {
       return this.asCached(cached.value);
     }
 
-    const snapshotKey = `energy-mix-v6:${this.sourceSnapshotVersion()}:${await this.tariffSnapshotVersion()}:${cacheKey}`;
+    const snapshotKey = `energy-mix-v7:${this.sourceSnapshotVersion()}:${await this.tariffSnapshotVersion()}:${cacheKey}`;
     if (!forceRefresh) {
       const retained = await this.getRetainedSnapshot<SteamaEnergyMix>(snapshotKey);
       if (retained && retained.value.summary.solarVsGrid && retained.value.summary.solarVsGenerator) {
@@ -2049,7 +2095,7 @@ export class SteamaOperationsService {
         expiresAt: now + Math.max(this.cacheTtlMs, ENERGY_MIX_CACHE_TTL_MS)
       });
       await this.retainSnapshot(
-        `energy-mix-v6:${this.sourceSnapshotVersion()}:${await this.tariffSnapshotVersion()}:${cacheKey}`,
+        `energy-mix-v7:${this.sourceSnapshotVersion()}:${await this.tariffSnapshotVersion()}:${cacheKey}`,
         result,
         result.dataSource.retrievedAt
       );
@@ -2145,11 +2191,19 @@ export class SteamaOperationsService {
         const bucketKey = new Date(startOfEnergyBucket(intervalMs, period)).toISOString();
         const bucket = bucketsByKey.get(bucketKey);
         if (!bucket) continue;
-        if (role === 'solar_source') bucket.solarKwh += usageKwh;
-        if (role === 'grid_source') bucket.gridKwh += usageKwh;
-        if (role === 'generator_source') bucket.generatorKwh += usageKwh;
+        if (role === 'solar_source') {
+          bucket.solarKwh += usageKwh;
+          bucket.sourceReadings.solar = true;
+        } else if (role === 'grid_source') {
+          bucket.gridKwh += usageKwh;
+          bucket.sourceReadings.grid = true;
+        } else {
+          bucket.generatorKwh += usageKwh;
+          bucket.sourceReadings.generator = true;
+        }
         const tariff = tariffAt(tariffVersions, intervalKey);
         const valueNgn = tariff ? usageKwh * tariff.retailNgnPerKwh : 0;
+        if (!tariff) bucket.unpricedKwh += usageKwh;
         bucket.energyValueNgn += valueNgn;
         if (role === 'solar_source') bucket.solarValueNgn += valueNgn;
         if (role === 'grid_source') bucket.gridValueNgn += valueNgn;
@@ -2184,6 +2238,7 @@ export class SteamaOperationsService {
       bucket.gridKwh = roundEnergy(bucket.gridKwh);
       bucket.generatorKwh = roundEnergy(bucket.generatorKwh);
       bucket.registerRecoveredKwh = roundEnergy(bucket.registerRecoveredKwh);
+      bucket.unpricedKwh = roundEnergy(bucket.unpricedKwh);
       bucket.energyValueNgn = roundMoney(bucket.energyValueNgn);
       bucket.solarValueNgn = roundMoney(bucket.solarValueNgn);
       bucket.gridValueNgn = roundMoney(bucket.gridValueNgn);
@@ -2344,11 +2399,152 @@ export class SteamaOperationsService {
       expiresAt: now + Math.max(this.cacheTtlMs, ENERGY_MIX_CACHE_TTL_MS)
     });
     await this.retainSnapshot(
-      `energy-mix-v6:${this.sourceSnapshotVersion()}:${await this.tariffSnapshotVersion()}:${cacheKey}`,
+      `energy-mix-v7:${this.sourceSnapshotVersion()}:${await this.tariffSnapshotVersion()}:${cacheKey}`,
       result,
       result.dataSource.retrievedAt
     );
     return result;
+  }
+
+  async getUsagePerformance(
+    period: EnergyMixPeriod,
+    forceRefresh: boolean,
+    customRange: EnergyMixDateRange
+  ): Promise<UsagePerformance> {
+    const { start, end } = resolveEnergyMixRange(Date.now(), period, customRange);
+    const key = `usage:${period}:${start}:${end}:${await this.tariffSnapshotVersion()}`;
+    const cached = this.cachedUsagePerformance;
+    if (!forceRefresh && cached?.key === key && cached.expiresAt > Date.now()) {
+      return this.asCached(cached.value);
+    }
+    return this.runSingleFlight(key, async () => {
+      const mix = await this.getEnergyMix(period, forceRefresh, customRange);
+      const overview = await this.getOverview(false);
+      const tariff = await this.tariffContext(mix.range.from, mix.range.to, overview.customers);
+      const from = Date.parse(mix.range.from);
+      const to = Date.parse(mix.range.to);
+      const customerBuckets = new Map<string, CustomerUsage>();
+      const customerMeters: UsagePerformance['customerMeters'] = [];
+      const meters = overview.meters.filter(meter => meter.operationalRole === 'customer_load');
+      const charges = from < to
+        ? this.getProviderTransactions('UCH', from).then(rows => this.usageChargeTotals(rows, overview, from, to))
+          .catch(() => null)
+        : null;
+
+      for (let index = 0; index < meters.length; index += 6) {
+        const batch = meters.slice(index, index + 6);
+        const results = await Promise.allSettled(batch.map(meter =>
+          from < to ? this.getAuthoritativeMeterUsage(meter, from, to, forceRefresh) : null
+        ));
+        for (const [i, result] of results.entries()) {
+          const meter = batch[i];
+          const usage = result.status === 'fulfilled' ? result.value : null;
+          const row: UsagePerformance['customerMeters'][number] = {
+            providerId: meter.providerId, meterNumber: meter.meterNumber, customerName: meter.customerName,
+            usageKwh: null, valueNgn: null, observedIntervals: usage?.recordedIntervalKeys.size ?? 0,
+            status: result.status === 'rejected' ? 'unavailable' : 'missing'
+          };
+          customerMeters.push(row);
+          if (!usage?.readings.length) continue;
+          let value = 0;
+          let unpriced = false;
+          for (const reading of usage.readings) {
+            const time = Date.parse(reading.intervalStart);
+            if (time < from || time >= to) continue;
+            const bucketKey = new Date(startOfEnergyBucket(time, period)).toISOString();
+            const bucket = customerBuckets.get(bucketKey) ?? emptyCustomerUsage();
+            customerBuckets.set(bucketKey, bucket);
+            bucket.meters.add(meter.providerId);
+            bucket.kwh += reading.usageKwh;
+            bucket.recoveredKwh += reading.registerRecoveredKwh;
+            if (usage.recordedIntervalKeys.has(reading.intervalStart)) bucket.intervals++;
+            const rate = tariffAt(tariff.versions, reading.intervalStart);
+            if (!rate && reading.usageKwh > 0) {
+              bucket.unpricedKwh += reading.usageKwh;
+              unpriced = true;
+            }
+            const amount = reading.usageKwh * (rate?.retailNgnPerKwh ?? 0);
+            bucket.valueNgn += amount;
+            value += amount;
+            row.usageKwh = (row.usageKwh ?? 0) + reading.usageKwh;
+          }
+          if (row.usageKwh !== null) {
+            row.usageKwh = roundEnergy(row.usageKwh);
+            row.valueNgn = unpriced ? null : roundMoney(value);
+            row.status = 'reported';
+          }
+        }
+      }
+      customerMeters.sort((a, b) => (b.usageKwh ?? -1) - (a.usageKwh ?? -1) ||
+        a.meterNumber.localeCompare(b.meterNumber, undefined, { numeric: true }));
+      const value: UsagePerformance = {
+        dataSource: { retrievedAt: mix.dataSource.retrievedAt, cached: mix.dataSource.cached },
+        period, range: mix.range, sourceTopology: mix.sourceTopology,
+        tariff: { band: tariff.versions[0]?.tariffBand ?? tariff.current.tariffBand,
+          rates: Array.from(new Set(tariff.versions.map(version => version.retailNgnPerKwh))) },
+        ...usagePeriods(mix, customerBuckets, this.dedicatedGridFromMs),
+        customerMeters, usageCharges: await charges
+      };
+      const ttl = value.usageCharges && !customerMeters.some(meter => meter.status === 'unavailable')
+        ? ENERGY_MIX_CACHE_TTL_MS : this.cacheTtlMs;
+      this.cachedUsagePerformance = { key, value, expiresAt: Date.now() + ttl };
+      return value;
+    });
+  }
+
+  private usageChargeTotals(
+    rows: SteamaCustomerTransaction[], overview: SteamaOperationsOverview, from: number, to: number
+  ): UsagePerformance['usageCharges'] {
+    const transactionRole = this.transactionRoleResolver(overview);
+    let source = 0;
+    let customer = 0;
+    let sourceEntries = 0;
+    let customerEntries = 0;
+    let unmappedEntries = 0;
+    for (const row of rows) {
+      const interval = floorHour(Date.parse(row.timestamp)) - HOUR_MS;
+      if (interval < from || interval >= to) continue;
+      const role = transactionRole(row);
+      if (role === 'customer_load') {
+        customer -= row.amount;
+        customerEntries++;
+      } else if (role === 'solar_source' || role === 'grid_source' || role === 'generator_source') {
+        if (role === 'generator_source' && interval < this.dedicatedGridFromMs) continue;
+        source -= row.amount;
+        sourceEntries++;
+      } else {
+        unmappedEntries++;
+      }
+    }
+    return {
+      sourceNgn: sourceEntries ? roundMoney(source) : null,
+      customerNgn: customerEntries ? roundMoney(customer) : null,
+      sourceEntries, customerEntries, unmappedEntries
+    };
+  }
+
+  private transactionRoleResolver(overview: SteamaOperationsOverview) {
+    const roleByMeterNumber = new Map(
+      overview.meters.map((meter) => [canonicalMeterNumber(meter.meterNumber), meter.operationalRole])
+    );
+    const roleByCustomerId = new Map<string, MeterOperationalRole>();
+    for (const meter of overview.meters) {
+      if (meter.customerId) roleByCustomerId.set(meter.customerId, meter.operationalRole);
+    }
+    for (const customer of overview.customers) {
+      const roles = assignedMeterNumbers(customer)
+        .map((meterNumber) => roleByMeterNumber.get(canonicalMeterNumber(meterNumber)))
+        .filter((role): role is MeterOperationalRole => Boolean(role));
+      if (roles.length === 1) roleByCustomerId.set(customer.providerId, roles[0]);
+    }
+    const transactionRole = (transaction: SteamaCustomerTransaction): MeterOperationalRole => {
+      const customerRole = roleByCustomerId.get(transaction.customerId);
+      const meterRole = roleByMeterNumber.get(canonicalMeterNumber(transaction.meterNumber));
+      if (meterRole === 'generator_source' && Date.parse(transaction.timestamp) <
+        this.generatorAssignmentStart(transaction.meterNumber)) return customerRole ?? 'distribution_or_bulk';
+      return customerRole ?? meterRole ?? 'unknown';
+    };
+    return transactionRole;
   }
 
   async getRevenueAnalysis(
@@ -2404,26 +2600,7 @@ export class SteamaOperationsService {
       ? paymentsResult.value.filter((transaction) => !isPrepaidTestReference(transaction.reference)) : [];
     const overview = overviewResult.value;
     const tariff = await this.tariffContext(energyMix.range.from, energyMix.range.to, overview.customers);
-    const roleByMeterNumber = new Map(
-      overview.meters.map((meter) => [canonicalMeterNumber(meter.meterNumber), meter.operationalRole])
-    );
-    const roleByCustomerId = new Map<string, MeterOperationalRole>();
-    for (const meter of overview.meters) {
-      if (meter.customerId) roleByCustomerId.set(meter.customerId, meter.operationalRole);
-    }
-    for (const customer of overview.customers) {
-      const roles = assignedMeterNumbers(customer)
-        .map((meterNumber) => roleByMeterNumber.get(canonicalMeterNumber(meterNumber)))
-        .filter((role): role is MeterOperationalRole => Boolean(role));
-      if (roles.length === 1) roleByCustomerId.set(customer.providerId, roles[0]);
-    }
-    const transactionRole = (transaction: SteamaCustomerTransaction): MeterOperationalRole => {
-      const customerRole = roleByCustomerId.get(transaction.customerId);
-      const meterRole = roleByMeterNumber.get(canonicalMeterNumber(transaction.meterNumber));
-      if (meterRole === 'generator_source' && Date.parse(transaction.timestamp) <
-        this.generatorAssignmentStart(transaction.meterNumber)) return customerRole ?? 'distribution_or_bulk';
-      return customerRole ?? meterRole ?? 'unknown';
-    };
+    const transactionRole = this.transactionRoleResolver(overview);
     const buckets: SteamaRevenueBucket[] = energyMix.buckets.map((bucket) => ({
       key: bucket.key,
       label: bucket.label,

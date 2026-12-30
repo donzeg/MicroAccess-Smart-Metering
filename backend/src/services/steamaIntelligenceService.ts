@@ -1,3 +1,5 @@
+import type { Pool } from 'pg';
+import { readInvalidPayments } from './invalidPayments.js';
 import type { SteamaOperationsService } from './steamaOperationsService.js';
 import { SteamaReadOnlyError, type SteamaReadOnlyRequest } from './steamaReadOnlyClient.js';
 import type {
@@ -121,8 +123,23 @@ export class SteamaIntelligenceService {
   constructor(
     private readonly client: SteamaIntelligenceRequester,
     private readonly operations: SteamaOperationsService,
-    private readonly cacheTtlMs = 10 * 60_000
+    private readonly cacheTtlMs = 10 * 60_000,
+    private readonly pool?: Pool | null
   ) {}
+
+  private paymentRequest?: ReturnType<typeof readInvalidPayments>;
+  private paymentExpiry = 0;
+
+  getInvalidPayments(forceRefresh = false) {
+    if (this.paymentRequest && (!this.paymentExpiry || (!forceRefresh && this.paymentExpiry > Date.now()))) {
+      return this.paymentRequest;
+    }
+    this.paymentExpiry = 0;
+    this.paymentRequest = readInvalidPayments(this.client,this.pool).finally(()=>{
+      this.paymentExpiry = Date.now()+45_000;
+    });
+    return this.paymentRequest;
+  }
 
   async preparePaymentTest(input: PaymentTestPreparationInput): Promise<PaymentTestPreparation> {
     const overview = await this.operations.getOverview(false);
@@ -197,7 +214,18 @@ export class SteamaIntelligenceService {
     const now = Date.now();
     const cached = this.cached.get(windowDays);
     if (!forceRefresh && cached && cached.expiresAt > now) {
-      return { ...cached.value, dataSource: { ...cached.value.dataSource, cached: true } };
+      const payments = await this.getInvalidPayments().catch(()=>null);
+      const finance = cached.value.energyAndFinance;
+      const resources = cached.value.resources.map(resource=>resource.key==='invalidPayments'
+        ? {...resource, state:payments ? (payments.length ? 'available' : 'empty') as SteamaResourceState : 'unavailable' as const,
+          recordCount:payments?.length ?? 0,errorCode:payments ? null : 'invalid_payments_unavailable'}
+        : resource);
+      return { ...cached.value, dataSource: { ...cached.value.dataSource, cached: true }, resources,
+        summary:{...cached.value.summary,invalidPayments:payments?.length ?? 0,
+          resourcesAvailable:resources.filter(r=>r.state==='available').length,
+          resourcesEmpty:resources.filter(r=>r.state==='empty').length,
+          resourcesUnavailable:resources.filter(r=>r.state==='unavailable').length},
+        energyAndFinance:{...finance,invalidPaymentCount:payments?.length ?? 0,invalidPayments:payments ?? []} };
     }
     const active = this.inFlight.get(windowDays);
     if (active) return active;
@@ -224,10 +252,15 @@ export class SteamaIntelligenceService {
     const to = new Date();
     const from = new Date(to.getTime() - days * 86_400_000);
     const range = { from: from.toISOString(), to: to.toISOString(), timezone: 'Africa/Lagos' as const };
-    const [overview, rootResults] = await Promise.all([
+    const [overview, rootResults, payments] = await Promise.all([
       this.operations.getOverview(forceRefresh),
-      Promise.all(ROOT_RESOURCES.map((definition) => this.loadResource(definition)))
+      Promise.all(ROOT_RESOURCES.filter(item=>item.key!=='invalidPayments').map(definition=>this.loadResource(definition))),
+      this.getInvalidPayments(forceRefresh).catch(()=>null)
     ]);
+    const invalidResource = ROOT_RESOURCES.find(item=>item.key==='invalidPayments')!;
+    rootResults.push({records:[],evidence:{...invalidResource,recordCount:payments?.length ?? 0, sampleLabels:[],
+      state:payments ? payments.length ? 'available' : 'empty' : 'unavailable',
+      errorCode:payments ? null : 'invalid_payments_unavailable'}});
     const byKey = new Map(rootResults.map((result) => [result.evidence.key, result]));
     const sites = byKey.get('sites')?.records ?? [];
     const siteSeriesDefinitions = sites.flatMap((site) => {
@@ -352,6 +385,7 @@ export class SteamaIntelligenceService {
         providerReports,
         providerReportCount: resourceCount('reports'),
         invalidPaymentCount: resourceCount('invalidPayments'),
+        invalidPayments: payments ?? [],
         paymentTransactionCount: resourceCount('paymentTransactions'),
         usageChargeTransactionCount: resourceCount('usageTransactions')
       },

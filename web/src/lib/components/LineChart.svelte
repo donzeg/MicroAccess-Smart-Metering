@@ -30,6 +30,6 @@
 <style>
 	.chart { position: relative; min-height: 13.75rem; border-radius: .85rem; background: linear-gradient(180deg, var(--surface-soft), var(--surface)); overflow: hidden; }
 	svg { display: block; width: 100%; height: 13.75rem; }
-	.scale { position: absolute; z-index: 1; inset: .65rem .8rem auto; display: flex; justify-content: space-between; color: var(--text-muted); font-size: .62rem; }
-	.empty { display: grid; min-height: 13.75rem; place-items: center; color: var(--text-muted); font-size: .75rem; }
+	.scale { position: absolute; z-index: 1; inset: .65rem .8rem auto; display: flex; justify-content: space-between; color: var(--text-muted); font-size: var(--type-meta); }
+	.empty { display: grid; min-height: 13.75rem; place-items: center; color: var(--text-muted); font-size: var(--type-small); }
 </style>

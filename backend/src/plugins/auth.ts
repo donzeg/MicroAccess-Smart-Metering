@@ -10,6 +10,7 @@ import type { AuthRole, AuthUser } from '../types/auth.js';
 declare module 'fastify' {
   interface FastifyInstance {
     verifyJwt: (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
+    requireRevenueReports: (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
     requireRoles: (roles: AuthRole[]) => (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
   }
 
@@ -55,9 +56,24 @@ export const authPlugin = fp(async (app:import('fastify').FastifyInstance,option
         sessionVersion: typeof decoded.sessionVersion === 'string' ? decoded.sessionVersion : undefined,
         customerId: typeof customerId === 'string' ? customerId : undefined
       };
+      if (role === 'management' && options.pool) {
+        const result = await options.pool.query('SELECT owner_version FROM msm_staff_profiles WHERE identity=$1',
+          ['management:' + sub.trim().toLowerCase()]);
+        if ((result.rows[0]?.owner_version ?? undefined) !== request.user.sessionVersion) {
+          request.user = undefined;
+          await reply.code(401).send({ message: 'Your session has expired.' });
+        }
+      }
     } catch {
       await reply.code(401).send({ message: 'Invalid token' });
     }
+  });
+
+  app.decorate('requireRevenueReports', async (request: FastifyRequest, reply: FastifyReply) => {
+    if (request.user?.role==='management') return;
+    const access = options.pool && await getStaffAccess(options.pool,request);
+    if (access && access.sites===null && (access.owner || access.roles.includes('revenue_reports'))) return;
+    await reply.code(403).send({message:'Revenue & Cost requires all-site reporting access.'});
   });
 
   app.decorate('requireRoles', (roles: AuthRole[]) => {

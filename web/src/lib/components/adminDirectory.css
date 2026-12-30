@@ -1,0 +1,86 @@
+.directory {
+  container-type:inline-size;
+  min-width:0;
+  color:var(--text);
+  overflow-wrap:anywhere;
+  font-size:var(--type-small);
+}
+.directory .panel {
+  margin:1rem 0;
+  color:var(--text);
+  background:var(--surface);
+  border:1px solid var(--line);
+  border-radius:.85rem;
+}
+.directory h2 { font-size:1.2rem; margin:0; color:var(--navy); }
+.directory p { margin:.35rem 0 0; color:var(--text-muted); }
+.directory .toolbar {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:.8rem;
+  justify-content:space-between;
+  padding:1.15rem 1.25rem;
+}
+.directory .filters { display:flex; align-items:center; flex-wrap:wrap; gap:.6rem; }
+.directory .filters input,.directory .filters select {
+  border:1px solid var(--line);
+  background:var(--surface);
+  color:var(--text);
+  padding:.6rem .75rem;
+  border-radius:.5rem;
+  font-size:inherit;
+  min-width:0;
+  max-width:100%;
+  box-sizing:border-box;
+}
+.directory .filters input { width:16rem; }
+.directory .row {
+  display:grid;
+  grid-template-columns:var(--columns);
+  align-items:center;
+  gap:1rem;
+  padding:1rem 1.25rem;
+  border-top:1px solid var(--line);
+}
+.directory .headings {
+  background:var(--surface-soft);
+  font-weight:600;
+  color:var(--text-muted);
+  padding-block:.65rem;
+}
+.directory .row small { display:block; color:var(--text-muted); font-size:var(--type-meta); }
+.directory .row button,.directory .edit {
+  border:1px solid var(--line);
+  background:var(--surface);
+  color:var(--blue);
+  border-radius:.5rem;
+  font-size:inherit;
+  font-weight:600;
+  padding:.5rem .8rem;
+  cursor:pointer;
+  justify-self:end;
+}
+.directory .row button:hover,.directory .edit:hover { background:var(--surface-soft); }
+.directory .state { font-weight:600; color:var(--text-muted); }
+.directory .positive { color:var(--success); }
+.directory .negative { color:var(--danger); }
+.directory .empty { padding:1.2rem; border-top:1px solid var(--line); margin:0; }
+@container (max-width:46rem) {
+  .directory .headings { display:none; }
+  .directory .row { grid-template-columns:1fr 1fr; gap:.5rem .8rem; }
+  .directory .row > :first-child { grid-column:1/-1; }
+  .directory .row button { justify-self:start; }
+  .directory .row [data-field]::before {
+    content:attr(data-field);
+    display:block;
+    font-size:var(--type-meta);
+    font-weight:400;
+    color:var(--text-muted);
+  }
+}
+@container (max-width:30rem) {
+  .directory .toolbar,.directory .row { padding:.85rem; }
+  .directory .filters,.directory .filters input,.directory .filters select { width:100%; }
+  .directory .row { grid-template-columns:1fr; }
+}

@@ -1,12 +1,14 @@
-import { seesSite, staffView, type StaffRole } from '../administration/access.js';
+import { can, seesSite, staffView, type StaffRole } from '../administration/access.js';
 import { openChange, transact } from '../administration/approval.js';
 import { audit, collectionAccount } from '../administration/settings.js';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import type { Pool } from 'pg';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
-import { caseFile, caseThread, digitalNumber, note, sendCaseFile, validDay } from './customerWorkspace.js';
-import { bankReference, importBankCredits, reconcileDay } from './finance.js';
+import { caseFile, caseThread, newCase, digitalNumber, note, sendCaseFile, validDay } from './customerWorkspace.js';
+import { readCollections } from './collections.js';
+import { FinanceError } from '../services/financeRecords.js';
+import { bankReference, importBankCredits, importBankDebits, reconcileDay } from './finance.js';
 import { dayStart, lagosDay } from './meterViews.js';
 import { notify } from './notifications.js';
 import { permit, validPassword } from './permissions.js';
@@ -15,6 +17,11 @@ import type { CustomerOrder, CustomerVending, ManualTransferAccount } from './or
 const username = z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9._-]{2,63}$/);
 const orderQuery = z.object({ id: z.uuid() });
 const caseReply = z.object({ id: z.uuid(), message: note, status: z.enum(['open','waiting_customer','resolved']) });
+const outgoing = newCase.pick({subject:true,message:true}).extend({
+  meters: z.array(digitalNumber).nonempty().max(10000),
+  requestId: z.uuid(),
+  announcement: z.boolean().default(false)
+});
 const notice = z.object({ kind: z.enum(['maintenance','outage','restored','tariff']),
   digitalNumber: digitalNumber.optional(), site: z.string().trim().min(1).max(200).optional(), title: z.string().trim().min(3).max(120),
   message: note, effectiveAt: z.iso.datetime({ offset: true }) });
@@ -41,29 +48,46 @@ export function registerStaffWorkspace(app: FastifyInstance, pool: Pool, path: s
     return { token: jwt.sign({ role: 'portal_staff',sessionVersion: row.session_version },secret,
       { subject: input.data.username, algorithm: 'HS256', expiresIn: '12h' }), tokenType: 'Bearer' };
   });
+  const caseColumns = `c.id,c.email,c.digital_number,c.order_id,c.subject,c.status,c.updated_at,
+    o.reference AS order_reference,m.site_name,
+    CASE WHEN s.active AND 'support'=ANY(s.permissions)
+      AND (s.sites IS NULL OR lower(m.site_name)=ANY(s.sites)) THEN s.username END AS assigned_to
+    FROM msm_portal_cases c JOIN msm_customer_meters m ON c.digital_number=m.digital_number
+    LEFT JOIN msm_customer_orders o ON c.order_id=o.id
+    LEFT JOIN msm_portal_staff s ON s.username=c.assigned_to`;
   async function caseSite(request: FastifyRequest,id: string) {
-    const row=(await pool.query<{site_name:string|null}>(`SELECT m.site_name FROM msm_portal_cases c
-      LEFT JOIN msm_customer_meters m ON c.digital_number=m.digital_number WHERE c.id=$1`,[id])).rows[0];
+    const row=(await pool.query<{site_name:string|null}>(`SELECT ${caseColumns} WHERE c.id=$1`,[id])).rows[0];
     return row && seesSite(request.staffAccess!,row.site_name) ? row : null;
   }
-  route('GET','/workspace',['payments','approver','support','operator','admin'],async (request) => {
+  route('GET','/workspace',['payments','approver','support','operator','admin','management'],async (request,reply) => {
     const access=staffView(request.staffAccess!);
-    const [cases,notices,sites,refunds] = await Promise.all([
-      access.support ? pool.query(`SELECT c.id,c.email,c.digital_number,c.order_id,c.subject,c.status,c.updated_at,
-        o.reference AS order_reference FROM msm_portal_cases c LEFT JOIN msm_customer_orders o ON c.order_id=o.id
-        LEFT JOIN msm_customer_meters m ON c.digital_number=m.digital_number WHERE ($1::text[] IS NULL OR lower(m.site_name)=ANY($1))
+    const communications = (request.query as {view?:string}).view==='communications';
+    if (!communications && !access.finance && !access.buildings && !access.support) return reply.code(403).send({message:'Access unavailable.'});
+    const [cases,notices,sites,refunds,recipients,agents] = await Promise.all([
+      access.support ? pool.query(`SELECT ${caseColumns}
+        WHERE ($1::text[] IS NULL OR lower(m.site_name)=ANY($1))
         ORDER BY (c.status='resolved'),c.updated_at DESC LIMIT 100`,[access.sites]) : null,
       access.buildings ? pool.query(`SELECT n.* FROM msm_portal_notices n LEFT JOIN msm_customer_meters m USING(digital_number)
         WHERE ($1::text[] IS NULL OR lower(coalesce(n.site_name,m.site_name))=ANY($1)) ORDER BY n.published_at DESC LIMIT 50`,[access.sites]) : null,
       access.buildings ? pool.query<{site_name:string}>(`SELECT DISTINCT site_name FROM msm_customer_meters WHERE active
         AND site_name IS NOT NULL AND ($1::text[] IS NULL OR lower(site_name)=ANY($1)) ORDER BY site_name`,[access.sites]) : null,
-      access.finance ? pool.query(`SELECT r.*,o.reference,o.amount_kobo,o.provider_transaction_id,o.status,
+      !communications && access.finance ? pool.query(`SELECT r.*,o.reference,o.amount_kobo,o.provider_transaction_id,o.status,
         (SELECT state FROM msm_admin_changes WHERE kind='bank_refund' AND target=o.id::text ORDER BY requested_at DESC LIMIT 1) AS bank_approval,
         (SELECT state FROM msm_admin_changes WHERE kind='meter_reversal' AND target=o.id::text ORDER BY requested_at DESC LIMIT 1) AS meter_approval
         FROM msm_portal_refunds r JOIN msm_customer_orders o ON r.order_id=o.id WHERE ($1::text[] IS NULL OR lower(o.site_name)=ANY($1))
-        ORDER BY r.opened_at DESC LIMIT 100`,[access.sites]) : null
+        ORDER BY r.opened_at DESC LIMIT 100`,[access.sites]) : null,
+      communications && can(access,'admin','operator','management') ? pool.query(`
+        SELECT digital_number,customer_name,site_name FROM msm_customer_meters
+        WHERE active AND verified_at IS NOT NULL AND occupancy_from<=NOW()
+          AND ($1::text[] IS NULL OR lower(site_name)=ANY($1))
+        ORDER BY site_name,customer_name,digital_number`,[access.sites]) : null,
+      communications && access.support ? pool.query(`SELECT s.username,s.sites,p.email IS NOT NULL AS verified
+        FROM msm_portal_staff s LEFT JOIN msm_staff_profiles p ON p.identity='portal_staff:'||s.username
+        WHERE s.active AND 'support'=ANY(s.permissions)
+        AND ($1::text[] IS NULL OR s.sites IS NULL OR s.sites && $1) ORDER BY s.username`,[access.sites]) : null
     ]);
-    return {access,cases:cases?.rows ?? [],notices:notices?.rows ?? [],sites:sites?.rows.map(row=>row.site_name) ?? [],refunds:refunds?.rows ?? []};
+    return {access,cases:cases?.rows ?? [],notices:notices?.rows ?? [],sites:sites?.rows.map(row=>row.site_name) ?? [],refunds:refunds?.rows ?? [],
+      recipients:recipients?.rows ?? [],agents:agents?.rows ?? []};
   });
   route('POST','/meters/end',['operator','admin'],async (request,reply) => {
     const input = z.object({ digitalNumber, reason: note }).safeParse(request.body);
@@ -119,12 +143,80 @@ export function registerStaffWorkspace(app: FastifyInstance, pool: Pool, path: s
   });
   route('GET','/cases/:id',['support'],async (request,reply) => {
     const input = orderQuery.safeParse(request.params);
-    if (!input.success || !await caseSite(request,input.data.id)) return reply.code(404).send({ message: 'Case unavailable.' });
-    return { messages: await caseThread(pool,input.data.id) };
+    const target = input.success && await caseSite(request,input.data.id);
+    if (!target) return reply.code(404).send({ message: 'Case unavailable.' });
+    return { case:target, messages: await caseThread(pool,input.data.id) };
   });
   route('GET','/cases/:id/files/:file',['support'],async (request,reply) => {
     const input = orderQuery.extend({ file: z.uuid() }).safeParse(request.params);
     return sendCaseFile(reply,input.success && await caseSite(request,input.data.id) ? await caseFile(pool,input.data.id,input.data.file) : undefined);
+  });
+  route('POST','/cases/assign',['support'],async (request,reply) => {
+    const input = z.object({id:z.uuid(),assignee:username.nullable()}).safeParse(request.body);
+    if (!input.success) return reply.code(400).send({message:'Select a conversation and support agent.'});
+    const {id,assignee} = input.data;
+    const target = await caseSite(request,id);
+    if (!target) return reply.code(404).send({message:'Conversation unavailable.'});
+    const result = await pool.query<{changed:boolean;queued:boolean}>(`WITH eligible AS (
+      SELECT c.id,c.assigned_to FROM msm_portal_cases c
+      WHERE c.id=$1 AND ($2::text IS NULL OR EXISTS (
+        SELECT 1 FROM msm_portal_staff WHERE username=$2 AND active AND 'support'=ANY(permissions)
+          AND (sites IS NULL OR lower($3)=ANY(sites))))
+      FOR UPDATE
+    ), changed AS (
+      UPDATE msm_portal_cases c SET assigned_to=$2,updated_at=NOW()
+      FROM eligible e WHERE c.id=e.id AND e.assigned_to IS DISTINCT FROM $2
+      RETURNING c.id,c.assigned_to
+    ), recorded AS (
+      INSERT INTO msm_portal_audit(actor,action,target,detail,site_name)
+      SELECT $4,'support.assigned',id::text,jsonb_build_object('assignee',assigned_to),$3 FROM changed
+      RETURNING id,target
+    ), queued AS (
+      INSERT INTO msm_staff_delivery(identity,revision,topic,event_key,payload)
+      SELECT p.identity,p.revision,'case_assignment',a.id::text,jsonb_build_object('caseId',a.target)
+      FROM recorded a JOIN msm_staff_profiles p ON p.identity='portal_staff:'||$2
+      WHERE p.email IS NOT NULL RETURNING id
+    ) SELECT EXISTS(SELECT 1 FROM changed) AS changed, EXISTS(SELECT 1 FROM queued) AS queued
+      FROM eligible`,[id,assignee,target.site_name,actor(request)]);
+    if (!result.rowCount) return reply.code(409).send({message:'This agent needs support access to the meter site.'});
+    return {saved:true,...result.rows[0]};
+  });
+
+  route('POST','/cases/send',['operator','admin','management'],async (request,reply) => {
+    const input = outgoing.safeParse(request.body);
+    if (!input.success) return reply.code(400).send({message:'Select recipients and enter a subject and message.'});
+    const {subject,message,requestId,announcement} = input.data;
+    const meters = [...new Set(input.data.meters)];
+    const access = request.staffAccess!;
+    const sent = await transact(pool,async db => {
+      await db.query('SELECT pg_advisory_xact_lock(hashtext($1))',['message:'+requestId]);
+      const prior = await db.query(`SELECT 1 FROM msm_portal_audit WHERE action='support.sent' AND target=$1 AND actor=$2`,
+        [requestId,access.actor]);
+      if (prior.rowCount) return true;
+      const result = await db.query(`WITH audience AS (
+        SELECT email,digital_number,site_name FROM msm_customer_meters
+        WHERE digital_number=ANY($1) AND active AND verified_at IS NOT NULL AND occupancy_from<=NOW()
+          AND ($2::text[] IS NULL OR lower(site_name)=ANY($2)) FOR UPDATE
+      ), opened AS (
+        INSERT INTO msm_portal_cases(email,digital_number,subject,status,announcement)
+        SELECT email,digital_number,$3,'waiting_customer',$7 FROM audience
+        WHERE (SELECT count(*) FROM audience)=cardinality($1::text[])
+        RETURNING id,email,digital_number
+      ), messages AS (
+        INSERT INTO msm_portal_case_messages(case_id,author,from_staff,message)
+        SELECT id,$4,true,$5 FROM opened RETURNING id,case_id
+      ), inbox AS (
+        INSERT INTO msm_portal_notifications(email,event_key,title,message,href,delivery_status)
+        SELECT c.email,'support/'||t.id,$3,$5,'/?tab=support&case='||c.id,'queued'
+        FROM opened c JOIN messages t ON c.id=t.case_id
+      ) INSERT INTO msm_portal_audit(actor,action,target,detail,site_name)
+        SELECT $4,'support.sent',$6,jsonb_build_object('recipients',count(*),'announcement',$7::boolean),a.site_name
+        FROM opened c JOIN audience a USING(digital_number) GROUP BY a.site_name`,
+      [meters,access.sites,subject,access.actor,message,requestId,announcement]);
+      return Boolean(result.rowCount);
+    });
+    if (!sent) return reply.code(409).send({message:'The recipient list changed. Refresh and review it before sending.'});
+    return reply.code(201).send({saved:true});
   });
   route('POST','/cases/reply',['support'],async (request,reply) => {
     const input = caseReply.safeParse(request.body);
@@ -172,6 +264,24 @@ export function registerStaffWorkspace(app: FastifyInstance, pool: Pool, path: s
     if (!result.rowCount) return reply.code(404).send({ message: 'That meter is no longer active.' });
     return reply.code(201).send({ saved: true });
   });
+  route('GET','/collections',['payments','approver','management'],async (request,reply) => {
+    const today = lagosDay(Date.now());
+    const input = z.object({ from: validDay.optional(), to: validDay.default(today),
+      page: z.coerce.number().int().min(1).max(10_000_000).default(1),
+      mode: z.enum(['summary','export']).optional() }).safeParse(request.query);
+    if (!input.success || input.data.to > today || input.data.to.startsWith('0000-') ||
+      (input.data.from && (input.data.from > input.data.to || input.data.from.startsWith('0000-')))) {
+      return reply.code(400).send({ message: 'Choose valid collection dates ending today or earlier.' });
+    }
+    const { from, to, page, mode } = input.data;
+    const limit = mode === 'summary' ? 0 : mode === 'export' ? 5000 : 25;
+    const ledger = await readCollections(pool, request.staffAccess!.sites, { from: from ?? null, to,
+      page: mode ? 1 : page, limit });
+    if (mode === 'export' && ledger.summary.orders > limit) {
+      return reply.code(422).send({ message: 'This export exceeds 5,000 orders. Choose a shorter date range.' });
+    }
+    return ledger;
+  });
   route('GET','/finance',['payments'],async (request,reply) => {
     if (request.staffAccess!.sites!==null) return reply.code(403).send({message:'Bank reconciliation requires all-site finance access.'});
     const date = validDay.safeParse((request.query as { date?: string }).date ?? lagosDay(Date.now()));
@@ -180,18 +290,19 @@ export function registerStaffWorkspace(app: FastifyInstance, pool: Pool, path: s
   });
   route('POST','/finance/import',['payments'],async (request,reply) => {
     if (request.staffAccess!.sites!==null) return reply.code(403).send({message:'Bank reconciliation requires all-site finance access.'});
-    const input = z.object({ csv: z.string().min(5).max(300_000) }).safeParse(request.body);
+    const input = z.object({ csv: z.string().min(5).max(300_000), debit:z.boolean().optional() }).safeParse(request.body);
     const account=await collectionAccount(pool,manualAccount);
     if (!input.success || !account) return reply.code(400).send({ message: 'Select a collection account CSV with up to 2,000 deposits.' });
     const db = await pool.connect();
     try {
       await db.query('BEGIN');
-      const result = await importBankCredits(db,account,input.data.csv,actor(request));
+      const importRows = input.data.debit ? importBankDebits : importBankCredits;
+      const result = await importRows(db,account,input.data.csv,actor(request));
       await db.query('COMMIT');
       return result;
     } catch (error) {
       await db.query('ROLLBACK');
-      if (Object.getPrototypeOf(error) === Error.prototype) return reply.code(400).send({ message: (error as Error).message });
+      if (error instanceof FinanceError || Object.getPrototypeOf(error) === Error.prototype) return reply.code(400).send({ message: (error as Error).message });
       throw error;
     } finally { db.release(); }
   });
@@ -202,8 +313,8 @@ export function registerStaffWorkspace(app: FastifyInstance, pool: Pool, path: s
       return reply.code(400).send({ message: 'Select a completed banking day and enter a closing note.' });
     }
     const result = await reconcileDay(pool,input.data.date);
-    if (!result.deposits.length) return reply.code(409).send({ message: 'Import that day’s bank deposits before recording its reconciliation.' });
-    const snapshot = { deposits: result.deposits, unmatchedOrders: result.unmatchedOrders };
+    if (!result.deposits.length && !result.debits.length) return reply.code(409).send({ message: 'Import that day’s bank deposits before recording its reconciliation.' });
+    const snapshot = { debits:result.debits, deposits: result.deposits, unmatchedOrders: result.unmatchedOrders };
     const saved = await pool.query(`WITH closed AS (INSERT INTO msm_portal_daily_closes(booked_on,actor,note,snapshot)
       VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING booked_on)
       INSERT INTO msm_portal_audit(actor,action,target) SELECT $2,'bank.closed',booked_on::text FROM closed`,

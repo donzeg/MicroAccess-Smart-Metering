@@ -4,7 +4,9 @@ declare global {
 	namespace App {
 		// interface Error {}
 		// interface Locals {}
-		// interface PageData {}
+		interface PageData {
+			shellUser?: { name:string; access:import('./lib/administration.js').StaffAccess; site:string } | null;
+		}
 		// interface PageState {}
 		// interface Platform {}
 	}

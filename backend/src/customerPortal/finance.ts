@@ -1,3 +1,4 @@
+import { lockFinance } from '../services/financeRecords.js';
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
@@ -16,7 +17,7 @@ const aliases = [
   ['sender','payer','sendername','payername']
 ];
 
-export function parseBankCredits(input: string) {
+export function parseBankCredits(input: string, debit = false) {
   const lines = input.replace(/^\uFEFF/,'').split(/\r?\n/).filter(line => line.trim());
   const parsed = lines.map(line => {
     if (!/^(?:"(?:[^"]|"")*"|[^",]*)(?:,(?:"(?:[^"]|"")*"|[^",]*))*$/.test(line)) throw new Error('Invalid CSV quoting.');
@@ -24,15 +25,17 @@ export function parseBankCredits(input: string) {
       match[1].startsWith('"') ? match[1].slice(1,-1).replaceAll('""','"') : match[1].trim());
   });
   const header = parsed.shift()?.map(value => value.toLowerCase().replace(/[^a-z]/g,'')) ?? [];
-  const [date,reference,amount,sender] = aliases.map(fields => header.findIndex(value => fields.includes(value)));
+  const columns = debit ? [aliases[0],aliases[1],['amount','debit','debitamount','amountngn'],['beneficiary','recipient','payee']] : aliases;
+  const [date,reference,amount,sender] = columns.map(fields => header.findIndex(value => fields.includes(value)));
   if ([date,reference,amount,sender].includes(-1) || !parsed.length || parsed.length > 2000) {
+    if (debit) throw new Error('Include 1–2,000 debits with Date, Reference, Amount and Beneficiary columns.');
     throw new Error('Include 1–2,000 deposits with Date, Reference, Amount and Sender columns.');
   }
   const distinct = new Map<string, { date: string; reference: string; amountKobo: number; sender: string }>();
   for (const [index, row] of parsed.entries()) {
     const checked = bankRow.safeParse({ date: row[date], reference: row[reference], amount: row[amount], sender: row[sender] });
     const amountKobo = checked.success ? Math.round(Number(checked.data.amount) * 100) : 0;
-    if (!checked.success || amountKobo <= 0 || amountKobo > 2147483647) throw new Error('Invalid deposit on CSV row ' + (index+2) + '.');
+    if (!checked.success || amountKobo <= 0 || amountKobo > 2147483647) throw new Error('Invalid ' + (debit ? 'debit' : 'deposit') + ' on CSV row ' + (index+2) + '.');
     const entry = { date: checked.data.date, reference: checked.data.reference, amountKobo, sender: checked.data.sender };
     const prior = distinct.get(entry.reference);
     if (prior && JSON.stringify(prior) !== JSON.stringify(entry)) throw new Error('Conflicting deposits share reference ' + entry.reference + '.');
@@ -43,6 +46,8 @@ export function parseBankCredits(input: string) {
 
 export async function importBankCredits(db: PoolClient, bank: ManualTransferAccount, content: string, actor: string) {
   const rows = parseBankCredits(content);
+  const days = rows.map(row => row.date).sort();
+  await lockFinance(db,days[0],days[days.length-1]);
   const id = randomUUID();
   const inserted = await db.query(`INSERT INTO msm_portal_bank_entries
     (bank_name,account_number,reference,amount_kobo,payer,booked_on,import_id,imported_by)
@@ -52,6 +57,7 @@ export async function importBankCredits(db: PoolClient, bank: ManualTransferAcco
   [bank.bankName,bank.accountNumber,id,actor,JSON.stringify(rows.map(row => ({
     reference: row.reference, amount_kobo: row.amountKobo, sender: row.sender, booked_on: row.date
   })))]);
+  if (inserted.rowCount) await db.query('DELETE FROM finance_statement_days WHERE booked_on=ANY($1::date[])',[days]);
   const conflicting = await db.query(`SELECT b.reference FROM msm_portal_bank_entries b
     JOIN jsonb_to_recordset($3::jsonb) AS d(reference text,amount_kobo integer,sender text,booked_on date) USING(reference)
     WHERE b.bank_name=$1 AND b.account_number=$2 AND
@@ -66,28 +72,58 @@ export async function importBankCredits(db: PoolClient, bank: ManualTransferAcco
   return { imported: inserted.rowCount, duplicates: rows.length - (inserted.rowCount ?? 0) };
 }
 
+export async function importBankDebits(db: PoolClient, bank: ManualTransferAccount, content: string, actor: string) {
+  const rows = parseBankCredits(content,true);
+  const days = rows.map(row => row.date).sort();
+  await lockFinance(db,days[0],days[days.length-1]);
+  const records = JSON.stringify(rows);
+  const input = `jsonb_to_recordset($3::jsonb) AS d(reference text, "amountKobo" bigint, sender text, date date)`;
+  const inserted = await db.query(`INSERT INTO finance_debits(bank_name,account_number,reference,amount_kobo,beneficiary,booked_on,imported_by)
+    SELECT $1,$2,reference,"amountKobo",sender,date,$4 FROM ${input}
+    ON CONFLICT (bank_name,account_number,reference) DO NOTHING`,[bank.bankName,bank.accountNumber,records,actor]);
+  if (inserted.rowCount) await db.query('DELETE FROM finance_statement_days WHERE booked_on=ANY($1::date[])',[days]);
+  const conflicts = await db.query(`SELECT 1 FROM finance_debits b JOIN ${input} USING(reference)
+    WHERE b.bank_name=$1 AND b.account_number=$2 AND
+      (b.amount_kobo<>d."amountKobo" OR b.booked_on<>d.date OR lower(b.beneficiary)<>lower(d.sender))`,[bank.bankName,bank.accountNumber,records]);
+  if (conflicts.rowCount) throw new Error('An imported reference conflicts with a saved debit.');
+  await db.query(`INSERT INTO msm_portal_audit(actor,action,target,detail)
+    VALUES ($1,'bank.debits',$2,jsonb_build_object('added',$3::int))`, [actor,randomUUID(),inserted.rowCount]);
+  return { imported:inserted.rowCount, duplicates:rows.length-(inserted.rowCount ?? 0) };
+}
+
+export const bankOrderMatch = `o.payment_method='manual_transfer' AND o.transfer_reference=b.reference
+  AND o.transfer_account->>'accountNumber'=b.account_number AND lower(o.transfer_account->>'bankName')=lower(b.bank_name)`;
+
 export async function reconcileDay(db: Pool | PoolClient, date: string) {
-  const [deposits, orders, close] = await Promise.all([
+  const [deposits, orders, close, debits] = await Promise.all([
     db.query(`SELECT b.id,b.reference,b.amount_kobo,b.payer,b.bank_name, right(b.account_number,4) AS account_ending,
       o.id AS order_id,o.reference AS order_reference,o.status,o.provider_transaction_id,
-      CASE WHEN o.id IS NULL THEN 'Unmatched deposit' WHEN o.duplicate_count>1 AND o.paid_at IS NULL THEN 'Multiple reports'
+      CASE WHEN EXISTS (SELECT 1 FROM finance_exclusions WHERE direction='credit' AND bank_id=b.id) THEN 'Excluded'
+        WHEN EXISTS (SELECT 1 FROM finance_payouts WHERE deposit_id=b.id) THEN 'Paystack matched'
+        WHEN o.id IS NULL THEN 'Unmatched deposit' WHEN o.duplicate_count>1 AND o.paid_at IS NULL THEN 'Multiple reports'
         WHEN o.amount_kobo<>b.amount_kobo THEN 'Amount differs'
         WHEN regexp_replace(lower(o.transfer_payer),'[^[:alnum:]]','','g')<>regexp_replace(lower(b.payer),'[^[:alnum:]]','','g') THEN 'Sender differs'
         WHEN o.credited_at IS NULL AND o.paid_at IS NOT NULL THEN 'Credit pending'
         WHEN o.paid_at IS NULL THEN 'Ready for review' ELSE 'Reconciled' END AS result
       FROM msm_portal_bank_entries b LEFT JOIN LATERAL (
         SELECT o.*, count(*) OVER() AS duplicate_count FROM msm_customer_orders o
-        WHERE o.payment_method='manual_transfer' AND o.transfer_reference=b.reference
-          AND o.transfer_account->>'accountNumber'=b.account_number AND lower(o.transfer_account->>'bankName')=lower(b.bank_name)
+        WHERE ${bankOrderMatch}
         ORDER BY (o.paid_at IS NOT NULL) DESC,o.created_at DESC LIMIT 1
       ) o ON true WHERE b.booked_on=$1::date ORDER BY b.id`,[date]),
     db.query(`SELECT o.id,o.reference,o.amount_kobo,o.status,o.transfer_reference,o.provider_transaction_id
       FROM msm_customer_orders o WHERE o.payment_method='manual_transfer'
         AND (COALESCE(o.paid_at,o.payment_reported_at) AT TIME ZONE 'Africa/Lagos')::date=$1::date
-        AND NOT EXISTS (SELECT 1 FROM msm_portal_bank_entries b WHERE b.reference=o.transfer_reference
-          AND b.account_number=o.transfer_account->>'accountNumber' AND lower(b.bank_name)=lower(o.transfer_account->>'bankName'))
+        AND NOT EXISTS (SELECT 1 FROM msm_portal_bank_entries b WHERE ${bankOrderMatch})
       ORDER BY o.created_at`,[date]),
-    db.query('SELECT * FROM msm_portal_daily_closes WHERE booked_on=$1::date',[date])
+    db.query('SELECT * FROM msm_portal_daily_closes WHERE booked_on=$1::date',[date]),
+    db.query(`SELECT d.id, d.reference, d.beneficiary,d.amount_kobo, p.id AS payment_id,
+      CASE WHEN EXISTS (SELECT 1 FROM finance_exclusions WHERE direction='debit' AND bank_id=d.id) THEN 'Excluded'
+        WHEN p.id IS NOT NULL THEN 'AEDC matched'
+        WHEN EXISTS (SELECT 1 FROM msm_portal_refunds r JOIN msm_customer_orders o ON r.order_id=o.id
+          WHERE r.bank_reference=d.reference AND r.bank_returned_at IS NOT NULL AND o.amount_kobo=d.amount_kobo)
+        THEN 'Refund matched' ELSE 'Unmatched debit' END AS result
+      FROM finance_debits d LEFT JOIN aedc_payments p ON p.debit_id=d.id
+      WHERE d.booked_on=$1::date ORDER BY d.id`,[date])
   ]);
-  return { deposits: deposits.rows, unmatchedOrders: orders.rows, close: close.rows[0] ?? null };
+  return { deposits: deposits.rows, unmatchedOrders: orders.rows, close: close.rows[0] ?? null, debits:debits.rows };
 }

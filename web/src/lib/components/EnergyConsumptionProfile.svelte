@@ -86,5 +86,5 @@
 	.bar.grid { fill: var(--blue-accent); }
 	.bar.generator { fill: var(--generator); }
 	.gap { fill: none; stroke: var(--text-muted); stroke-width: 1.5; stroke-dasharray: 2 2; }
-	.empty { display: grid; min-height: 10rem; place-items: center; margin: 0; color: var(--text-muted); font-size: .8rem; }
+	.empty { display: grid; min-height: 10rem; place-items: center; margin: 0; color: var(--text-muted); font-size: var(--type-small); }
 </style>

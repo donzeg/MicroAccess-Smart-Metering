@@ -50,6 +50,20 @@ export interface MeterOnboardingAssessment {
   >;
 }
 
+export interface InvalidPayment {
+  id: string;
+  customerId: string | null;
+  customerName: string | null;
+  site: string | null;
+  meterNumber: string | null;
+  reference: string | null;
+  provider: string | null;
+  amount: string | null;
+  currency: string | null;
+  reason: string;
+  timestamp: string | null;
+}
+
 export interface SteamaIntelligenceSnapshot {
   dataSource: {
     provider: 'SteamaCo';
@@ -111,6 +125,7 @@ export interface SteamaIntelligenceSnapshot {
     providerReports: SteamaProviderReportEvidence[];
     providerReportCount: number;
     invalidPaymentCount: number;
+    invalidPayments: InvalidPayment[];
     paymentTransactionCount: number;
     usageChargeTransactionCount: number;
   };

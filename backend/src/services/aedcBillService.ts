@@ -73,9 +73,9 @@ export class AedcBillService {
     return assessAedcBill(record, now);
   }
 
-  async list(limit = 24): Promise<AssessedAedcBill[]> {
+  async list(limit = 24, id?: string): Promise<AssessedAedcBill[]> {
     const checkedAt = new Date().toISOString();
-    return (await this.repository.list(limit)).map((record) => assessAedcBill(record, checkedAt));
+    return (await this.repository.list(limit, id)).map((record) => assessAedcBill(record, checkedAt));
   }
 
   async latest(): Promise<AssessedAedcBill | null> {

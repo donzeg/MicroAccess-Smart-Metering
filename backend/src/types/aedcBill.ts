@@ -1,4 +1,13 @@
+export interface BillHistory {
+  date: string;
+  kind: 'bill' | 'payment';
+  amountKobo: number;
+}
+
 export interface AedcBillInput {
+  documentId?: string;
+  correction?: {id:string;updatedAt:string;reason:string};
+  history?: BillHistory[];
   billNumber: string;
   accountNumber: string;
   meterNumber: string;
@@ -49,7 +58,7 @@ export interface AssessedAedcBill extends AedcBillRecord {
 
 export interface AedcBillRepository {
   create: (record: AedcBillRecord) => Promise<AedcBillRecord>;
-  list: (limit: number) => Promise<AedcBillRecord[]>;
+  list: (limit: number, id?: string) => Promise<AedcBillRecord[]>;
   latest: () => Promise<AedcBillRecord | null>;
 }
 

@@ -4,19 +4,17 @@
 		CalendarRange,
 		ChevronRight,
 		Clock3,
-		Fuel,
-		SunMedium,
-		UtilityPole
+		SunMedium
 	} from '@lucide/svelte';
 	import { onMount } from 'svelte';
 	import AppShell from '#lib/components/AppShell.svelte';
-	import EnergyActiveComparison from '#lib/components/EnergyActiveComparison.svelte';
 	import EnergyConsumptionProfile from '#lib/components/EnergyConsumptionProfile.svelte';
 	import EnergyMixChart from '#lib/components/EnergyMixChart.svelte';
 	import EnergyFlowDiagram from '#lib/components/EnergyFlowDiagram.svelte';
 	import SourcePower from '#lib/components/SourcePower.svelte';
 	import InfoPopover from '#lib/components/InfoPopover.svelte';
 	import PageHeader from '#lib/components/PageHeader.svelte';
+	import { latestRecordedHour } from '#lib/energyWindow.js';
 	import { formatDateTime, formatNumber } from '#lib/format.js';
 	import type { EnergyMixPeriod } from '#lib/types.js';
 	import type { PageProps } from './$types';
@@ -52,8 +50,7 @@
 	let generatorSources = $derived(result?.sourceMeters.filter((meter) => meter.role === 'generator_source') ?? []);
 	let allSources = $derived([...solarSources, ...gridSources, ...generatorSources]);
 	let hourlyProfile = $derived(result?.hourlyProfile ?? []);
-	let latestHour = $derived(hourlyProfile.findLast((hour) =>
-		hour.solarKwh !== null || hour.gridKwh !== null || hour.generatorKwh !== null) ?? hourlyProfile.at(-1));
+	let latestHour = $derived(latestRecordedHour(hourlyProfile));
 	let profileGridLabel = $derived(gridIncludesGenerator ? 'AEDC / generator supply' : 'AEDC grid');
 	let wholeWindowSolarStatus = $derived(
 		!summary || !result || summary.totalKwh <= 0
@@ -167,25 +164,7 @@
 		{@const { solarMinimumPercent, solarMaximumPercent } = result.target}
 		{@const hasEnergy = summary.totalKwh > 0}
 		<EnergyFlowDiagram hour={latestHour} topology={result.sourceTopology}
-			gridConfigured={gridSources.length > 0} isCurrent={latestHour?.to === data.currentHourEnd} />
-
-		<section class="panel comparison-panel" aria-labelledby="energy-comparison-heading">
-			<div class="heading">
-				<div><h2 id="energy-comparison-heading">Solar contribution by active supply</h2><p>Matched hours in the selected period</p></div>
-				<InfoPopover title="How the hourly comparisons work" label="Explain matched-hour comparisons">
-					<p>Each percentage compares solar and the named supply during hours when that supply recorded consumption and both readings were available. Energy recovered from cumulative registers is excluded from hourly comparisons.</p>
-					<p>If a changeover occurs within an hour, that hour can appear in both comparisons.</p>
-					<ul>
-						<li>{gridIncludesGenerator ? 'Shared supply' : 'AEDC'} · {summary.solarVsGrid.matchedActiveIntervals} of {summary.solarVsGrid.companionActiveIntervals} active hours matched</li>
-						<li>Generator · {summary.solarVsGenerator.matchedActiveIntervals} of {summary.solarVsGenerator.companionActiveIntervals} active hours matched</li>
-					</ul>
-				</InfoPopover>
-			</div>
-			<div class="comparison-grid">
-				<EnergyActiveComparison comparison={summary.solarVsGrid} source={gridIncludesGenerator ? 'Shared supply' : 'AEDC'} />
-				<EnergyActiveComparison comparison={summary.solarVsGenerator} source="Generator" />
-			</div>
-		</section>
+			gridComparison={summary.solarVsGrid} generatorComparison={summary.solarVsGenerator} />
 
 		<div class="chart-grid">
 			<section class="panel chart-panel">
@@ -260,51 +239,30 @@
 					<Activity size={18} aria-hidden="true" />
 					<span><small>Whole-window coverage</small><strong>{formatNumber(summary.coveragePercent, 1)}% · {summary.matchedIntervals}/{summary.expectedIntervals} hours</strong></span>
 				</div>
-				<InfoPopover title="Energy coverage and recovered readings" label="Explain energy coverage">
+				<a class="source-link" href="/#source-meters">View source meters <ChevronRight size={16} aria-hidden="true" /></a>
+				<InfoPopover closable title="Energy coverage and recovered readings" label="Explain energy coverage">
 					<p>{missingIntervals} hourly detail {missingIntervals === 1 ? 'interval is' : 'intervals are'} unavailable. Accounted totals include {formatNumber(summary.registerRecoveredKwh)} kWh recovered from cumulative-register movement after connectivity gaps.</p>
-				</InfoPopover>
-			</div>
-		</section>
-
-		<section class="panel sources" aria-labelledby="source-meters-title">
-			<h2 id="source-meters-title">Source meters</h2>
-			<div class="source-list">
-				{#each allSources as meter (meter.providerId)}
-					{@const windowLabel = readingWindow(meter.firstReadingAt, meter.latestReadingAt)}
-					<a class="source-card" data-role={meter.role} href={`/meters/${meter.providerId}`}>
-						<div class="source-identity">
-							<span class="source-icon">
-								{#if meter.role === 'solar_source'}<SunMedium size={19} aria-hidden="true" />
-								{:else if meter.role === 'grid_source'}<UtilityPole size={19} aria-hidden="true" />
-								{:else}<Fuel size={19} aria-hidden="true" />{/if}
-							</span>
-							<div>
-								<strong>{meter.name}</strong>
-								<small>{meter.role === 'grid_source' ? `${sharedSupplyLabel} · ` : ''}{meter.meterNumber}</small>
-							</div>
-							<ChevronRight class="source-chevron" size={19} aria-hidden="true" />
-						</div>
-						<div class="source-window">
+					<h3>Readings by meter in the selected period</h3>
+					{#each allSources as meter (meter.providerId)}
+						{@const windowLabel = readingWindow(meter.firstReadingAt, meter.latestReadingAt)}
+						<div class="meter-coverage">
+							<a href={`/meters/${meter.providerId}`}>{meter.name}</a>
+							<span>{meter.role === 'grid_source' ? `${sharedSupplyLabel} · ` : ''}{meter.meterNumber}</span>
 							{#if meter.observedIntervals > 0}
 								<strong>{formatNumber(meter.observedIntervals)} {meter.observedIntervals === 1 ? 'reading' : 'readings'}</strong>
+								{#if windowLabel}<span>{windowLabel} WAT</span>{/if}
 							{:else}
-								<strong><span aria-hidden="true">—</span><span class="visually-hidden">No readings in this window</span></strong>
+								<span>No readings in this window</span>
 							{/if}
-							{#if windowLabel}<small>{windowLabel}</small>{/if}
 						</div>
-					</a>
-				{/each}
-				{#if !summary.generatorConfigured && generatorSources.length === 0}
-					<div class="source-card" data-role="generator_source">
-						<div class="source-identity">
-							<span class="source-icon"><Fuel size={19} aria-hidden="true" /></span>
-							<div>
-								<strong>Generator meter</strong>
-								<small>{gridIncludesGenerator ? 'Included in the shared supply meter' : 'Meter not configured'}</small>
-							</div>
+					{/each}
+					{#if !summary.generatorConfigured && generatorSources.length === 0}
+						<div class="meter-coverage">
+							<strong>Generator meter</strong>
+							<span>{gridIncludesGenerator ? 'Included in the shared supply meter' : 'Meter not configured'}</span>
 						</div>
-					</div>
-				{/if}
+					{/if}
+				</InfoPopover>
 			</div>
 		</section>
 	{/if}
@@ -316,52 +274,51 @@
 	.state.error { color: var(--danger); }
 	.state.no-completed-data { display: flex; align-items: center; gap: .8rem; color: var(--blue); }
 	.state.no-completed-data > span { display: grid; width: 2.7rem; height: 2.7rem; flex: 0 0 auto; place-items: center; border-radius: .75rem; background: var(--pale-blue); }
-	.state.no-completed-data strong { display: block; color: var(--navy); font-size: .78rem; }
-	.state.no-completed-data p { margin: .25rem 0 0; color: var(--text-muted); font-size: .58rem; line-height: 1.55; }
+	.state.no-completed-data strong { display: block; color: var(--navy); font-size: var(--type-small); }
+	.state.no-completed-data p { margin: .25rem 0 0; color: var(--text-muted); font-size: var(--type-meta); line-height: 1.55; }
 	.periods { display: grid; grid-template-columns: repeat(5, 1fr); gap: .55rem; margin-bottom: .65rem; }
 	.periods a { padding: .68rem .8rem; border: 1px solid var(--line); border-radius: .78rem; background: color-mix(in srgb, var(--surface) 82%, transparent); color: var(--text); text-decoration: none; }
 	.periods a:hover, .periods a.active { border-color: var(--sky); background: var(--surface); box-shadow: var(--shadow-sm); }
 	.periods a.active { border-color: var(--blue-accent); background: var(--pale-blue); box-shadow: inset 0 -3px 0 var(--blue-accent), var(--shadow-sm); }
-	.periods strong, .periods span, .periods small { display: block; }.periods strong { color: var(--navy); font-size: .72rem; }.periods span { margin-top: .15rem; color: var(--text-muted); font-size: .55rem; }.periods small { margin-top: .3rem; color: var(--blue); font-size: .49rem; font-weight: 800; }
+	.periods strong, .periods span, .periods small { display: block; }.periods strong { color: var(--navy); font-size: var(--type-small); }.periods span { margin-top: .15rem; color: var(--text-muted); font-size: var(--type-meta); }.periods small { margin-top: .3rem; color: var(--blue); font-size: var(--type-meta); font-weight: 800; }
 	.window-summary { display: grid; grid-template-columns: minmax(12rem,.7fr) minmax(20rem,1.6fr) auto; align-items: center; gap: .8rem 1.2rem; margin-bottom: .65rem; padding: .7rem 1rem; }
-	.window-summary > div { display: flex; align-items: center; gap: .6rem; color: var(--blue); }.window-summary > div span small, .window-summary > div span strong { display: block; }.window-summary > div span small { color: var(--text-muted); font-size: .48rem; }.window-summary > div span strong { margin-top: .1rem; color: var(--navy); font-size: .68rem; }
-	.window-summary p { margin: 0; color: var(--navy); font-size: .58rem; font-weight: 750; }.window-summary p span, .window-summary p small { color: var(--text-muted); font-weight: 500; }.window-summary > strong { padding: .38rem .6rem; border-radius: 999px; background: var(--pale-blue); color: var(--blue); font-size: .53rem; text-transform: capitalize; white-space: nowrap; }
+	.window-summary > div { display: flex; align-items: center; gap: .6rem; color: var(--blue); }.window-summary > div span small, .window-summary > div span strong { display: block; }.window-summary > div span small { color: var(--text-muted); font-size: var(--type-meta); }.window-summary > div span strong { margin-top: .1rem; color: var(--navy); font-size: var(--type-meta); }
+	.window-summary p { margin: 0; color: var(--navy); font-size: var(--type-meta); font-weight: 750; }.window-summary p span, .window-summary p small { color: var(--text-muted); font-weight: 500; }.window-summary > strong { padding: .38rem .6rem; border-radius: 999px; background: var(--pale-blue); color: var(--blue); font-size: var(--type-meta); text-transform: capitalize; white-space: nowrap; }
 	.filter-panel { display: grid; grid-template-columns: minmax(12rem,.7fr) minmax(31rem,1.5fr); gap: .8rem 1.2rem; margin-bottom: .8rem; padding: .85rem 1rem; }
-	.filter-title { display: flex; align-items: center; gap: .65rem; color: var(--blue); }.filter-title div { min-width: 0; }.filter-title strong, .filter-title span { display: block; }.filter-title strong { color: var(--navy); font-size: .7rem; }.filter-title span { margin-top: .16rem; color: var(--text-muted); font-size: .53rem; }
-	.filter-panel form { display: flex; align-items: flex-end; justify-content: flex-end; gap: .45rem; }.filter-panel label { display: grid; gap: .25rem; color: var(--text-muted); font-size: .5rem; font-weight: 750; }.filter-panel input, .filter-panel select { min-height: 2.15rem; box-sizing: border-box; padding: .45rem .55rem; border: 1px solid var(--line); border-radius: .55rem; background: var(--surface-soft); color: var(--text); font-size: .62rem; }.filter-panel button, .filter-panel form > a { display: inline-flex; min-height: 2.15rem; box-sizing: border-box; align-items: center; padding: .48rem .7rem; border: 0; border-radius: .55rem; background: var(--action); color: white; font-size: .58rem; font-weight: 800; text-decoration: none; cursor: pointer; }.filter-panel form > a { border: 1px solid var(--line); background: var(--surface-soft); color: var(--text); }
-	.sync-status { display: flex; grid-column: 1 / -1; flex-wrap: wrap; align-items: center; gap: .45rem 1rem; padding-top: .65rem; border-top: 1px solid var(--line-soft); color: var(--text-muted); font-size: .54rem; }.sync-status span { display: inline-flex; align-items: center; gap: .35rem; }.sync-status strong { color: var(--blue); }
+	.filter-title { display: flex; align-items: center; gap: .65rem; color: var(--blue); }.filter-title div { min-width: 0; }.filter-title strong, .filter-title span { display: block; }.filter-title strong { color: var(--navy); font-size: var(--type-small); }.filter-title span { margin-top: .16rem; color: var(--text-muted); font-size: var(--type-meta); }
+	.filter-panel form { display: flex; align-items: flex-end; justify-content: flex-end; gap: .45rem; }.filter-panel label { display: grid; gap: .25rem; color: var(--text-muted); font-size: var(--type-meta); font-weight: 750; }.filter-panel input, .filter-panel select { min-height: 2.15rem; box-sizing: border-box; padding: .45rem .55rem; border: 1px solid var(--line); border-radius: .55rem; background: var(--surface-soft); color: var(--text); font-size: var(--type-meta); }.filter-panel button, .filter-panel form > a { display: inline-flex; min-height: 2.15rem; box-sizing: border-box; align-items: center; padding: .48rem .7rem; border: 0; border-radius: .55rem; background: var(--action); color: white; font-size: var(--type-meta); font-weight: 800; text-decoration: none; cursor: pointer; }.filter-panel form > a { border: 1px solid var(--line); background: var(--surface-soft); color: var(--text); }
+	.sync-status { display: flex; grid-column: 1 / -1; flex-wrap: wrap; align-items: center; gap: .45rem 1rem; padding-top: .65rem; border-top: 1px solid var(--line-soft); color: var(--text-muted); font-size: var(--type-meta); }.sync-status span { display: inline-flex; align-items: center; gap: .35rem; }.sync-status strong { color: var(--blue); }
 	.panel { padding: 1rem; }
 	.heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
-	.heading p { margin: 0 0 .3rem; color: var(--steel); font-size: .58rem; font-weight: 850; letter-spacing: .06em; text-transform: uppercase; }
+	.heading p { margin: 0 0 .3rem; color: var(--steel); font-size: var(--type-meta); font-weight: 850; letter-spacing: .06em; text-transform: uppercase; }
 	.heading h2 { margin: 0; color: var(--navy); font-size: 1.02rem; }
-	.comparison-panel { margin-bottom: .8rem; }
-	.comparison-panel .heading, .chart-heading { align-items: center; margin-bottom: .7rem; }
-	.comparison-panel .heading p, .chart-heading p {
+	.chart-heading { align-items: center; margin-bottom: .7rem; }
+	.chart-heading p {
 		margin: .25rem 0 0;
 		color: var(--text-muted);
-		font-size: .75rem;
+		font-size: var(--type-small);
 		font-weight: 500;
 		letter-spacing: 0;
 		text-transform: none;
 	}
-	.comparison-grid, .chart-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8rem; }
+	.chart-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8rem; }
 	.chart-grid { margin-bottom: .8rem; }
 	.chart-panel { min-width: 0; }
-	.support-card, .sources { min-width: 0; font-synthesis: weight; }
+	.support-card { min-width: 0; font-synthesis: weight; }
 	.support-card { display: grid; gap: .8rem; margin-bottom: .8rem; }
 	.support-heading { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .65rem; }
-	.support-heading h2, .sources h2 { margin: 0; color: var(--navy); font-size: 1.12rem; font-weight: 800; }
+	.support-heading h2 { margin: 0; color: var(--navy); font-size: 1.12rem; font-weight: 800; }
 	.target-status {
 		padding: .35rem .62rem;
 		border-radius: 999px;
 		background: var(--surface-soft);
 		color: var(--text-muted);
-		font-size: .7rem;
+		font-size: var(--type-small);
 		font-weight: 750;
 	}
 	.target-status.good { background: color-mix(in srgb, var(--solar-accent) 15%, var(--surface)); color: var(--success); }
 	.target-status.warn { background: color-mix(in srgb, var(--generator) 22%, var(--surface)); color: var(--warning); }
-	.support-icon, .source-icon { display: grid; width: 2.5rem; height: 2.5rem; place-items: center; border-radius: .7rem; }
+	.support-icon { display: grid; width: 2.5rem; height: 2.5rem; place-items: center; border-radius: .7rem; }
 	.support-icon { background: color-mix(in srgb, var(--solar-accent) 16%, var(--surface)); color: var(--solar-label); }
 	.support-metric { display: flex; flex-wrap: wrap; align-items: center; gap: .42rem .7rem; }
 	.support-metric > strong {
@@ -370,7 +327,7 @@
 		font-weight: 800;
 		line-height: 1.1;
 	}
-	.support-metric > span { padding-inline-start: .7rem; border-inline-start: 1px solid var(--pale); color: var(--text-muted); font-size: .85rem; }
+	.support-metric > span { padding-inline-start: .7rem; border-inline-start: 1px solid var(--pale); color: var(--text-muted); font-size: var(--type-body); }
 	.solar-scale { position: relative; padding-top: 1.36rem; }
 	.target-caption {
 		position: absolute;
@@ -378,7 +335,7 @@
 		left: clamp(4.5rem, var(--target-midpoint), calc(100% - 4.5rem));
 		transform: translateX(-50%);
 		color: var(--navy);
-		font-size: .75rem;
+		font-size: var(--type-small);
 		font-weight: 750;
 		white-space: nowrap;
 	}
@@ -397,52 +354,40 @@
 		border-bottom: 0;
 		border-top-color: var(--blue-accent);
 	}
-	.scale-endpoints { display: flex; justify-content: space-between; margin-top: .25rem; color: var(--text-muted); font-size: .73rem; }
+	.scale-endpoints { display: flex; justify-content: space-between; margin-top: .25rem; color: var(--text-muted); font-size: var(--type-small); }
 	.support-footer { display: flex; align-items: center; justify-content: space-between; gap: .6rem; padding-top: .62rem; border-top: 1px solid var(--line-soft); }
 	.support-footer > div { display: flex; align-items: center; gap: .58rem; color: var(--blue); }
 	.support-footer small, .support-footer strong { display: block; }
-	.support-footer small { color: var(--text-muted); font-size: .72rem; }
-	.support-footer strong { margin-top: .1rem; color: var(--navy); font-size: .84rem; font-weight: 750; }
+	.support-footer small { color: var(--text-muted); font-size: var(--type-small); }
+	.support-footer strong { margin-top: .1rem; color: var(--navy); font-size: var(--type-body); font-weight: 750; }
 	.legend { display: flex; flex-wrap: wrap; gap: .4rem .75rem; margin-bottom: .6rem; }
-	.legend span { display: flex; align-items: center; gap: .3rem; color: var(--text-muted); font-size: .69rem; }
+	.legend span { display: flex; align-items: center; gap: .3rem; color: var(--text-muted); font-size: var(--type-meta); }
 	.legend i { width: .55rem; height: .55rem; border-radius: .16rem; }
 	.solar-dot { background: var(--solar-accent); }
 	.grid-dot { background: var(--blue-accent); }
 	.generator-dot { background: var(--generator); }
 	.missing-dot { border: 1px dashed var(--text-muted); background: transparent; }
 	.chart-scroll { overflow-x: auto; padding: .4rem .2rem .55rem; scrollbar-gutter: stable; overscroll-behavior-inline: contain; }
-	.sources h2 { margin-bottom: .75rem; }
-	.sources { container-type: inline-size; }
-	.source-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .65rem; }
-	.source-card {
-		--source-accent: var(--blue-accent);
-		--source-ink: var(--blue);
-		display: flex;
-		min-width: 0;
-		flex-direction: column;
-		gap: .66rem;
-		padding: .72rem;
-		border: 1px solid color-mix(in srgb, var(--source-accent) 14%, var(--surface));
-		border-top: .28rem solid var(--source-accent);
-		border-radius: .68rem;
-		background: color-mix(in srgb, var(--source-accent) 8%, var(--surface));
-		color: inherit;
+	.source-link {
+		display: inline-flex; align-items: center; gap: .25rem; margin-left: auto;
+		min-height: 2.75rem; color: var(--blue); font-size: var(--type-small); font-weight: 650;
 		text-decoration: none;
 	}
-	.source-card[data-role='solar_source'] { --source-accent: var(--solar-accent); --source-ink: var(--solar-label); }
-	.source-card[data-role='generator_source'] { --source-accent: var(--generator); --source-ink: var(--warning); }
-	a.source-card:hover { background: color-mix(in srgb, var(--source-accent) 13%, var(--surface)); }
-	.source-identity { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .55rem; }
-	.source-icon { background: color-mix(in srgb, var(--source-accent) 16%, var(--surface)); color: var(--source-ink); }
-	.source-identity :global(.source-chevron) { color: var(--blue); }
-	.source-card strong, .source-card small { display: block; overflow-wrap: anywhere; }
-	.source-card strong { color: var(--navy); font-size: .88rem; font-weight: 750; }
-	.source-window strong { font-size: 1.04rem; font-weight: 800; }
-	.source-card small { margin-top: .12rem; color: var(--text-muted); font-size: .73rem; }
-	.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-	@container (max-width: 43rem) { .source-list { grid-template-columns: 1fr; } }
+	.source-link:hover, .source-link:focus-visible { text-decoration: underline; }
+	h3 { margin: .9rem 0 0; font-size: var(--type-small); color: var(--navy); }
+	.meter-coverage {
+		display: grid; gap: .12rem; padding-top: .55rem; margin-top: .55rem;
+		border-top: 1px solid var(--line-soft); overflow-wrap: anywhere;
+	}
+	.meter-coverage a { color: var(--blue); font-weight: 650; }
+	.meter-coverage strong { font-weight: 650; }
+	@media (max-width: 599px) {
+		.support-footer { flex-wrap: wrap; }
+		.support-footer > div { flex: 1; min-width: 0; }
+		.source-link { order: 1; width: 100%; }
+	}
 	@media (max-width: 1250px) { .periods { grid-template-columns: repeat(3, 1fr); }.window-summary { grid-template-columns: 1fr auto; }.window-summary p { grid-column: 1 / -1; grid-row: 2; }.filter-panel { grid-template-columns: 1fr; }.filter-panel form { justify-content: flex-start; }.sync-status { grid-column: 1; } }
 	@media (max-width: 1130px) { .chart-grid { grid-template-columns: 1fr; } }
 	@media (max-width: 899px) { .periods { grid-template-columns: repeat(2,1fr); }.chart-scroll { border-right: 1px solid var(--line-soft); border-left: 1px solid var(--line-soft); } }
-	@media (max-width: 599px) { .periods, .window-summary, .comparison-grid { grid-template-columns: 1fr; }.window-summary p, .window-summary > strong { grid-column: 1; grid-row: auto; }.window-summary > strong { justify-self: start; }.filter-panel form { align-items: stretch; flex-direction: column; }.filter-panel form > a, .filter-panel button { min-height: 2.75rem; justify-content: center; }.support-heading { grid-template-columns: auto minmax(0,1fr); }.target-status { grid-column: 2; justify-self: start; } }
+	@media (max-width: 599px) { .periods, .window-summary { grid-template-columns: 1fr; }.window-summary p, .window-summary > strong { grid-column: 1; grid-row: auto; }.window-summary > strong { justify-self: start; }.filter-panel form { align-items: stretch; flex-direction: column; }.filter-panel form > a, .filter-panel button { min-height: 2.75rem; justify-content: center; }.support-heading { grid-template-columns: auto minmax(0,1fr); }.target-status { grid-column: 2; justify-self: start; } }
 </style>

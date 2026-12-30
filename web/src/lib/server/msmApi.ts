@@ -1,4 +1,5 @@
-import type { SourcePower } from '#lib/types.js';
+import type { CollectionsLedger } from '#lib/collections.js';
+import type { ExecutiveEnergy, ExecutiveFinance } from '#lib/executive.js';
 import type {
 	CustomerDetail,
 	AedcBill,
@@ -13,8 +14,10 @@ import type {
 	MeterSummary,
 	MeterUsageReport,
 	OperationsOverview,
+	SourceIntervals,
+	SourcePower,
 	SteamaIntelligenceSnapshot,
-	RevenueAnalysis
+	UsagePerformance
 } from '#lib/types.js';
 
 export const apiBaseUrl = (): string => (process.env.MSM_API_BASE_URL ?? 'http://127.0.0.1:3000').replace(/\/$/, '');
@@ -183,6 +186,11 @@ export const loadCustomer = (fetcher: typeof fetch, token: string, providerId: s
 export const loadSourcePower = (fetcher: typeof fetch, token: string) =>
   loadProtectedResource<SourcePower>(fetcher, token, '/api/v1/ops/steama/source-power', 'Power readings are temporarily unavailable.');
 
+export const loadSourceIntervals = (fetcher: typeof fetch, token: string, forceRefresh: boolean) =>
+	loadProtectedResource<SourceIntervals>(fetcher, token,
+		`/api/v1/ops/steama/source-intervals${forceRefresh ? '?refresh=true' : ''}`,
+		'Hourly source readings are temporarily unavailable.');
+
 export const loadEnergyMix = (
 	fetcher: typeof fetch,
 	token: string,
@@ -204,24 +212,17 @@ export const loadEnergyMix = (
 	);
 };
 
-export const loadRevenueAnalysis = (
+export const loadUsagePerformance = (
 	fetcher: typeof fetch,
 	token: string,
 	period: EnergyMixPeriod,
-	forceRefresh = false,
-	range?: { from: string; to: string }
+	forceRefresh: boolean,
+	range: { from: string; to: string }
 ) => {
-	const query = new URLSearchParams({ period });
-	if (forceRefresh) query.set('refresh', 'true');
-	if (range) {
-		query.set('from', range.from);
-		query.set('to', range.to);
-	}
-	return loadProtectedResource<RevenueAnalysis>(
-		fetcher,
-		token,
-		`/api/v1/ops/steama/revenue-costs?${query.toString()}`,
-		'The revenue and energy cost analysis could not be loaded.'
+	const query = new URLSearchParams({ ...range, period, refresh: String(forceRefresh) });
+	return loadProtectedResource<UsagePerformance>(
+		fetcher, token, `/api/v1/ops/steama/usage-performance?${query}`,
+		'Energy usage could not be loaded.'
 	);
 };
 
@@ -276,11 +277,11 @@ export const recordFloorTenancy = async (
 	return { ok: true, status: response.status, data: payload as unknown as FloorPositionTenancyTimeline, error: null };
 };
 
-export const loadAedcBills = (fetcher: typeof fetch, token: string, limit = 24) =>
+export const loadAedcBills = (fetcher: typeof fetch, token: string, limit = 24, id?: string) =>
 	loadProtectedResource<{ bills: AedcBill[] }>(
 		fetcher,
 		token,
-		`/api/v1/aedc-bills?limit=${limit}`,
+		`/api/v1/aedc-bills?limit=${limit}` + (id ? '&id=' + encodeURIComponent(id) : ''),
 		'The AEDC bill register could not be loaded.'
 	);
 
@@ -382,11 +383,29 @@ interface CustomerPurchaseRegister {
   }[];
 }
 
+export const staffProfile = <T>(fetcher: typeof fetch, token: string, body?:object) =>
+  loadProtectedResource<T>(fetcher,token,'/api/v1/ops/profile','Your profile is temporarily unavailable.',body);
+
 export const administration = <T>(fetcher: typeof fetch, token: string, path: string, body?: object) =>
   loadProtectedResource<T>(fetcher,token,'/api/v1/ops/administration'+path,'Administration is temporarily unavailable.',body);
 
+export const financial = <T>(fetcher: typeof fetch, token: string, path: string, data?: object) =>
+  loadProtectedResource<T>(fetcher,token,'/api/v1/ops/financial'+path,'Financial reconciliation is temporarily unavailable.',data);
+
 export const portalOperations = <T>(fetcher: typeof fetch, token: string, path: string, data?: object) =>
   loadProtectedResource<T>(fetcher, token, '/api/v1/ops/customer-portal' + path, 'Customer operations are temporarily unavailable.', data);
+
+export const loadCollections = (fetcher: typeof fetch, token: string, query: URLSearchParams) =>
+  loadProtectedResource<CollectionsLedger>(fetcher, token, '/api/v1/ops/customer-portal/collections?' + query,
+    'The collections ledger is temporarily unavailable.');
+
+export const loadExecutiveFinance = (fetcher: typeof fetch, token: string, query: URLSearchParams) =>
+	loadProtectedResource<ExecutiveFinance>(fetcher, token, '/api/v1/ops/executive/finance?' + query,
+		'Executive financial figures are temporarily unavailable.');
+
+export const loadExecutiveEnergy = (fetcher: typeof fetch, token: string, query: URLSearchParams) =>
+	loadProtectedResource<ExecutiveEnergy>(fetcher, token, '/api/v1/ops/executive/energy?' + query,
+		'Executive energy figures are temporarily unavailable.');
 
 export const loadCustomerPurchaseRegister = (fetcher: typeof fetch, token: string, query = '') =>
   loadProtectedResource<CustomerPurchaseRegister>(
